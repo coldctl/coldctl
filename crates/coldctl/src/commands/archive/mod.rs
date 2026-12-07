@@ -445,8 +445,8 @@ pub async fn run(args: Args, paths: &StatePaths) -> Result<(), Box<dyn std::erro
                 println!("{}", serde_json::to_string_pretty(&report)?);
             } else {
                 crate::output::success(&format!(
-                    "Verified {}: {} rows in {} files.",
-                    report.job_id, report.rows, report.objects
+                    "Verified {}: {} rows in {} files in {:.3} seconds.",
+                    report.job_id, report.rows, report.objects, report.elapsed_seconds
                 ));
                 if report.integrity_basis == "supplied_manifest_not_authenticated" {
                     println!(

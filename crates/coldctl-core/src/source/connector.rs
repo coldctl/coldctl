@@ -119,6 +119,12 @@ pub struct RestoreProgress {
     pub completed: bool,
 }
 
+/// Launching a connector outside the signed package store is a development aid.
+/// Release builds compile it out, so no environment setting can make a
+/// production agent hand credentials or delete rights to an unverified binary.
+const UNVERIFIED_CONNECTORS_BUILD: bool = cfg!(debug_assertions);
+const UNVERIFIED_DISABLED: &str = "unverified connector executables are disabled in release builds; install a signed connector package";
+
 pub async fn launch(connection: &super::SourceConnection) -> Result<Client, Error> {
     launch_pinned(connection, None).await
 }
@@ -126,6 +132,9 @@ pub async fn launch_pinned(
     connection: &super::SourceConnection,
     expected: Option<&coldctl_connector_protocol::model::ConnectorPin>,
 ) -> Result<Client, Error> {
+    if !UNVERIFIED_CONNECTORS_BUILD {
+        return Err(Error::Archive(UNVERIFIED_DISABLED));
+    }
     let engine = connection.engine();
     let resolved = connection.resolve()?;
     let path = match std::env::var_os(connector_variable(engine)) {
@@ -179,6 +188,7 @@ pub async fn launch_in_state(
     if std::env::var("COLDCTL_ALLOW_UNVERIFIED_CONNECTOR").as_deref() == Ok("1")
         && std::env::var_os(connector_variable(connection.engine())).is_some()
     {
+        // Fail loudly rather than silently ignoring the request in release builds.
         return launch_pinned(connection, expected).await;
     }
     let selected = crate::connectors::select(paths, connection.engine(), expected)?;

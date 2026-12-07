@@ -12,6 +12,7 @@ use arrow_array::{Array, Int16Array, Int32Array, Int64Array};
 use arrow_schema::DataType;
 use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
 use serde::Serialize;
+use std::time::Instant;
 
 #[derive(Debug, Serialize)]
 pub struct Verification {
@@ -20,6 +21,7 @@ pub struct Verification {
     pub objects: i64,
     pub bytes: i64,
     pub verified: bool,
+    pub elapsed_seconds: f64,
     pub integrity_basis: &'static str,
 }
 fn invalid<T>(_: T) -> Error {
@@ -47,7 +49,7 @@ pub(crate) fn verify_observed(
             "verification requires a completed job; resume interrupted jobs first",
         ));
     }
-    let mut progress = Reporter::new(paths, id, std::time::Instant::now(), observer)?;
+    let mut progress = Reporter::new(paths, id, Instant::now(), observer)?;
     progress.stage(Stage::Verifying)?;
     let result = verify_contents(paths, id);
     match &result {
@@ -63,6 +65,7 @@ pub(crate) fn verify_observed(
     result
 }
 fn verify_contents(paths: &StatePaths, id: &str) -> Result<Verification, Error> {
+    let started = Instant::now();
     journal::verified(paths, id, false)?;
     let job = store::job_show(paths, id)?;
     if job.status != store::JobStatus::Completed {
@@ -99,6 +102,7 @@ fn verify_contents(paths: &StatePaths, id: &str) -> Result<Verification, Error> 
         objects: job.objects_created,
         bytes: job.bytes_written,
         verified: true,
+        elapsed_seconds: started.elapsed().as_secs_f64(),
         integrity_basis: if job.imported {
             "supplied_manifest_not_authenticated"
         } else {

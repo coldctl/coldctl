@@ -155,7 +155,8 @@ improves its error message rather than adding numeric equality filtering.
 Database commands now require the separate `coldctl-connector-postgres` executable.
 For development, run `cargo build --workspace`, set
 `COLDCTL_ALLOW_UNVERIFIED_CONNECTOR=1`, then set `COLDCTL_POSTGRES_CONNECTOR` to its
-absolute path. Existing source/password environment references
+absolute path. This escape hatch exists only in debug builds; release builds refuse
+unverified connector executables and accept only signed, installed packages. Existing source/password environment references
 continue to work. See [connector setup](RELEASING.md) for PowerShell
 commands, compatibility, packaging and tests. For signed packages and offline bundles,
 see [managed connector installation](RELEASING.md).
