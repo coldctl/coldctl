@@ -37,6 +37,11 @@ pub(crate) fn predicate(plan: &ArchivePlan) -> String {
         quote_identifier(&plan.policy.config.time_column)
     )
 }
+/// Share of the table the archive predicate selects, from planner estimates.
+pub(crate) fn qualifying_share(estimated_rows: Option<i64>, table_rows: f32) -> Option<f64> {
+    let rows = estimated_rows? as f64;
+    (table_rows > 0.0).then(|| (rows / f64::from(table_rows)).min(1.0))
+}
 pub(crate) fn supported(kind: &str) -> bool {
     matches!(
         kind,
@@ -248,8 +253,13 @@ impl PostgresArchive {
         let explain: serde_json::Value = row.get(0);
         plan.estimated_rows = explain[0]["Plan"]["Plan Rows"].as_i64();
         let indexed:bool=self.session.client.query_one("SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_index i JOIN pg_catalog.pg_class idx ON idx.oid=i.indexrelid JOIN pg_catalog.pg_am am ON am.oid=idx.relam JOIN pg_catalog.pg_attribute a ON a.attrelid=i.indrelid AND a.attnum=i.indkey[0] WHERE i.indrelid=$1 AND a.attname=$2 AND i.indisvalid AND i.indisready AND i.indpred IS NULL AND am.amname IN ('btree','brin'))", &[&plan.table_oid,&plan.policy.config.time_column]).await.map_err(|e|postgres_error("inspect filter index",e))?.get(0);
+        let suggested_index = format!(
+            "CREATE INDEX CONCURRENTLY ON {} ({});",
+            relation(&plan.policy),
+            quote_identifier(&plan.policy.config.time_column)
+        );
         if !indexed {
-            plan.warnings.push("No valid non-partial B-tree/BRIN index leads with the time column; review the filter and keyset query plans before a large export. Partial or composite indexes may still help.".into());
+            plan.warnings.push(format!("No valid non-partial B-tree/BRIN index leads with the time column; review the filter and keyset query plans before a large export. Partial or composite indexes may still help. For example: {suggested_index}"));
         }
         if let Some(cost) = explain[0]["Plan"]["Total Cost"].as_f64() {
             plan.warnings.push(format!(
@@ -265,7 +275,25 @@ impl PostgresArchive {
                     .is_some_and(|children| children.iter().any(sequential))
         }
         if sequential(&explain[0]["Plan"]) {
-            plan.warnings.push("Planner selected a sequential scan; review filter indexes and source load before exporting.".into());
+            // A sequential scan is the right plan when most of the table qualifies.
+            let table_rows: f32 = self
+                .session
+                .client
+                .query_one(
+                    "SELECT reltuples FROM pg_catalog.pg_class WHERE oid=$1",
+                    &[&plan.table_oid],
+                )
+                .await
+                .map_err(|e| postgres_error("estimate table rows", e))?
+                .get(0);
+            match qualifying_share(plan.estimated_rows, table_rows) {
+                Some(share) if share >= 0.5 => plan.warnings.push(format!(
+                    "Most of the table qualifies (~{:.0}%), so the planner's sequential scan is expected.",
+                    share * 100.0
+                )),
+                // Without a time index, the warning above already suggests one.
+                _ => plan.warnings.push("Planner selected a sequential scan; review filter indexes and source load before exporting.".into()),
+            }
         }
         plan.warnings.push("Estimated rows and source bytes do not predict Parquet size. Free-space preflight is not a capacity reservation.".into());
         plan.warnings.push("Endpoint and database/table OIDs cannot reliably detect every database replacement. Resume requires --confirm-original-source after operator validation; stable eligibility must include no backdated inserts.".into());
@@ -432,6 +460,16 @@ pub(crate) async fn validate_signature(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn qualifying_share_uses_planner_estimates() {
+        assert_eq!(qualifying_share(Some(86), 100.0), Some(0.86));
+        assert_eq!(qualifying_share(Some(500), 100.0), Some(1.0));
+        assert_eq!(qualifying_share(None, 100.0), None);
+        // reltuples is -1 (or 0) before the first ANALYZE: unknown, so keep warning.
+        assert_eq!(qualifying_share(Some(10), -1.0), None);
+        assert_eq!(qualifying_share(Some(10), 0.0), None);
+    }
 
     #[tokio::test]
     #[ignore = "requires COLDCTL_TEST_POSTGRES_URL pointing to a disposable PostgreSQL database"]
