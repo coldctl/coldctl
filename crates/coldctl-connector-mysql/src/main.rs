@@ -402,10 +402,8 @@ async fn serve() -> runtime::Result<()> {
             Err(_) => Err(runtime::Error::Timeout),
         };
         let failed = result.is_err();
-        if failed {
-            if let Some(deletion) = server.deletion.as_mut() {
-                deletion.abort().await;
-            }
+        if failed && let Some(deletion) = server.deletion.as_mut() {
+            deletion.abort().await;
         }
         tokio::time::timeout(
             std::time::Duration::from_secs(30),

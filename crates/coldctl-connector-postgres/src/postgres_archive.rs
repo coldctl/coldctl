@@ -108,14 +108,14 @@ pub(crate) async fn inspect(
             "time column must exist and have date, timestamp, or timestamptz type",
         ));
     }
-    if let Some(filter) = &policy.config.equals_column {
-        if !columns.iter().any(|c| {
+    if let Some(filter) = &policy.config.equals_column
+        && !columns.iter().any(|c| {
             c.name == *filter && matches!(c.postgres_type.as_str(), "text" | "varchar" | "bpchar")
-        }) {
-            return Err(Error::Connector(
-                coldctl_connector_runtime::Error::UnsupportedFilter,
-            ));
-        }
+        })
+    {
+        return Err(Error::Connector(
+            coldctl_connector_runtime::Error::UnsupportedFilter,
+        ));
     }
     let keys=client.query("SELECT a.attname::text,t.typname::text FROM pg_catalog.pg_index i JOIN LATERAL unnest(i.indkey) WITH ORDINALITY AS k(attnum,position) ON k.position<=i.indnkeyatts JOIN pg_catalog.pg_attribute a ON a.attrelid=i.indrelid AND a.attnum=k.attnum JOIN pg_catalog.pg_type t ON t.oid=a.atttypid WHERE i.indrelid=$1 AND i.indisprimary AND i.indisvalid", &[&oid]).await.map_err(|e|postgres_error("validate primary key",e))?;
     if keys.len() != 1
@@ -164,12 +164,12 @@ impl PostgresArchive {
     }
 
     pub(crate) async fn validate_resume(&mut self, plan: &ArchivePlan) -> Result<(), Error> {
-        if let Some(safety) = &plan.safety {
-            if self.source_identity(plan.table_oid).await? != safety.source_identity {
-                return Err(Error::Archive(
-                    "source database or column identity changed; refusing resume",
-                ));
-            }
+        if let Some(safety) = &plan.safety
+            && self.source_identity(plan.table_oid).await? != safety.source_identity
+        {
+            return Err(Error::Archive(
+                "source database or column identity changed; refusing resume",
+            ));
         }
         // Validate even if no further source rows are needed (e.g. pending publication).
         tokio::time::timeout(self.operation_timeout, async {
@@ -418,14 +418,13 @@ pub(crate) async fn validate_signature(
     client: &impl GenericClient,
     plan: &ArchivePlan,
 ) -> Result<(), Error> {
-    if let Some(safety) = &plan.safety {
-        if schema_signature(client, plan.table_oid).await?
+    if let Some(safety) = &plan.safety
+        && schema_signature(client, plan.table_oid).await?
             != safety.source_identity.schema_signature
-        {
-            return Err(Error::Archive(
-                "column definition changed after planning; refusing export",
-            ));
-        }
+    {
+        return Err(Error::Archive(
+            "column definition changed after planning; refusing export",
+        ));
     }
     Ok(())
 }

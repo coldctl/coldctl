@@ -370,17 +370,14 @@ async fn install_inner(
             "requested connector version is not available for this platform",
         ))?;
     p.compatible()?;
-    if activate {
-        if let Ok(current) = store.package(id, None, None) {
-            if semver::Version::parse(&p.pin().version).map_err(|_| fail("invalid version"))?
-                < semver::Version::parse(&current.pin().version)
-                    .map_err(|_| fail("invalid version"))?
-            {
-                return Err(fail(
-                    "installing an older default requires --no-activate followed by `connector use --allow-downgrade`",
-                ));
-            }
-        }
+    if activate
+        && let Ok(current) = store.package(id, None, None)
+        && semver::Version::parse(&p.pin().version).map_err(|_| fail("invalid version"))?
+            < semver::Version::parse(&current.pin().version).map_err(|_| fail("invalid version"))?
+    {
+        return Err(fail(
+            "installing an older default requires --no-activate followed by `connector use --allow-downgrade`",
+        ));
     }
     if store.revoked(p.pin())? {
         return Err(fail("requested connector is revoked"));
@@ -553,15 +550,14 @@ pub fn activate(paths: &StatePaths, id: &str, version: &str, allow_downgrade: bo
     let store = Store::open(paths)?;
     let p = store.package(id, Some(version), None)?;
     verify_files(&store, &p)?;
-    if let Ok(current) = store.package(id, None, None) {
-        if semver::Version::parse(version).map_err(|_| fail("invalid version"))?
+    if let Ok(current) = store.package(id, None, None)
+        && semver::Version::parse(version).map_err(|_| fail("invalid version"))?
             < semver::Version::parse(&current.pin().version).map_err(|_| fail("invalid version"))?
-            && !allow_downgrade
-        {
-            return Err(fail(
-                "selecting an older connector requires --allow-downgrade; pinned jobs remain unchanged",
-            ));
-        }
+        && !allow_downgrade
+    {
+        return Err(fail(
+            "selecting an older connector requires --allow-downgrade; pinned jobs remain unchanged",
+        ));
     }
     store.db.execute("INSERT INTO defaults VALUES(?1,?2) ON CONFLICT(id) DO UPDATE SET digest=excluded.digest",(id,&p.pin().sha256)).map_err(sql)?;
     Ok(())

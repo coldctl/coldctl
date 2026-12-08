@@ -81,11 +81,9 @@ impl RestoreSession {
                     .validator(validator)
                     .write_concern(WriteConcern::majority())
                     .await
+                    && !matches!(error.kind.as_ref(), mongodb::error::ErrorKind::Command(e) if e.code == 48)
                 {
-                    if !matches!(error.kind.as_ref(), mongodb::error::ErrorKind::Command(e) if e.code == 48)
-                    {
-                        return Err(err(error));
-                    }
+                    return Err(err(error));
                 }
             }
         }

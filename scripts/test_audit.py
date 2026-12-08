@@ -10,6 +10,13 @@ class AuditPolicy(unittest.TestCase):
     def test_exact_exception_and_expiry(self):
         self.assertEqual(findings(self.report(), date(2026, 12, 31)), [])
         self.assertTrue(findings(self.report(), date(2027, 1, 1)))
+    def test_each_exception_is_exact_and_expires(self):
+        for advisory, name, version, last in [("RUSTSEC-2026-0543", "chrono", "0.4.45", date(2027, 3, 31)),
+                                              ("RUSTSEC-2026-0542", "humantime", "2.4.0", date(2027, 3, 31))]:
+            self.assertEqual(findings(self.report(name=name, version=version, advisory=advisory), last), [])
+            self.assertTrue(findings(self.report(name=name, version=version, advisory=advisory), date(2027, 4, 1)))
+            self.assertTrue(findings(self.report(name=name, version="0.0.1", advisory=advisory), last))
+            self.assertTrue(findings(self.report(name=name, version=version, advisory="RUSTSEC-2024-0436"), last))
     def test_other_versions_and_warnings_fail(self):
         for changes in [{"version": "1.0.16"}, {"name": "other"}, {"kind": "yanked"}, {"advisory": "RUSTSEC-2099-0001"}]:
             self.assertTrue(findings(self.report(**changes), date(2026, 10, 5)))
