@@ -23,6 +23,10 @@ pub struct MemoryConfig {
     /// Registry name, so separately built handles share one store.
     pub name: String,
     pub versioned: bool,
+    /// Report a different version on reads than the one written or requested,
+    /// as some emulators do.
+    #[serde(default)]
+    pub inconsistent: bool,
 }
 
 #[derive(Default, Debug)]
@@ -34,6 +38,7 @@ struct State {
 
 #[derive(Clone, Debug)]
 pub struct VersionedMemory {
+    inconsistent: bool,
     versioned: bool,
     state: Arc<Mutex<State>>,
 }
@@ -48,6 +53,7 @@ impl MemoryConfig {
             .unwrap()
             .entry(self.name.clone())
             .or_insert_with(|| VersionedMemory {
+                inconsistent: self.inconsistent,
                 versioned: self.versioned,
                 state: Arc::default(),
             })
@@ -161,7 +167,9 @@ impl ObjectStore for VersionedMemory {
             last_modified: Default::default(),
             size,
             e_tag: Some(version.to_string()),
-            version: self.versioned.then(|| version.to_string()),
+            version: self
+                .versioned
+                .then(|| version.to_string() + if self.inconsistent { "-read" } else { "" }),
         };
         let body = if options.head {
             Bytes::new()

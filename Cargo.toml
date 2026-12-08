@@ -25,3 +25,9 @@ coldctl-cloud = { version = "0.1.2", path = "crates/coldctl-cloud" }
 clap = { version = "4", features = ["derive"] }
 
 coldctl-connector-protocol = { version = "0.1.2", path = "crates/coldctl-connector-protocol" }
+
+# Debug builds keep full debug info for workspace crates only. Dependency debug
+# info pushed debug connector executables past the 256 MiB signed-package limit
+# that the package-lease tests exercise; release builds are unaffected.
+[profile.dev.package."*"]
+debug = false
