@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # coldctl quickstart: archive two years of old orders from Postgres to Parquet in
-# a local S3 bucket (MinIO), verify them, and query them with DuckDB.
+# a local S3-compatible bucket, verify them, and query them with DuckDB.
 #
 #   ./demo.sh            run the demo; Postgres rows are never deleted
 #   ./demo.sh --delete   same, then delete the archived rows after a
@@ -81,12 +81,16 @@ psql_shop() {
     "${COMPOSE[@]}" exec -T postgres psql -U shop -d shop -X -q -P pager=off -c "$1"
 }
 
-S3_SECRET="CREATE SECRET quickstart (TYPE s3, KEY_ID 'quickstart', SECRET 'quickstart-secret',
-  REGION 'us-east-1', ENDPOINT '127.0.0.1:9000', URL_STYLE 'path', USE_SSL false);"
+# Store DuckDB's S3 settings once (quietly) so each query below prints only its result.
+duckdb_setup() {
+    "${COMPOSE[@]}" exec -T coldctl duckdb -c "CREATE OR REPLACE PERSISTENT SECRET quickstart (TYPE s3,
+      KEY_ID 'quickstart', SECRET 'quickstart-secret', REGION 'us-east-1',
+      ENDPOINT '127.0.0.1:9000', URL_STYLE 'path', USE_SSL false);" >/dev/null
+}
 
 duckdb_query() {
     printf '%sduckdb> %s%s\n' "$DIM" "$1" "$RESET"
-    "${COMPOSE[@]}" exec -T coldctl duckdb -c "LOAD httpfs; $S3_SECRET $1"
+    "${COMPOSE[@]}" exec -T coldctl duckdb -c "LOAD httpfs; $1"
 }
 
 table_sizes() {
@@ -105,7 +109,7 @@ docker info >/dev/null 2>&1 || die "Docker is installed but not running."
 printf '%scoldctl quickstart%s\n' "$BOLD" "$RESET"
 printf 'Keep your database lean: move old rows out of Postgres into Parquet in your own bucket.\n'
 
-printf '\n%sStarting Postgres (2 years of synthetic orders), MinIO and coldctl...%s\n' "$BOLD" "$RESET"
+printf '\n%sStarting Postgres (2 years of synthetic orders), a local S3 bucket and coldctl...%s\n' "$BOLD" "$RESET"
 if ! docker image inspect coldctl-quickstart:local >/dev/null 2>&1; then
     printf 'First run: building coldctl from source. This takes several minutes once; later runs reuse the image.\n'
 fi
@@ -132,15 +136,15 @@ step "Analyze: what could you move out? (read-only)" \
     "Uses catalog metadata and planner statistics. No table rows are scanned or changed."
 coldctl analyze shop
 
-step "Add the archive bucket (MinIO, S3-compatible)" \
-    "Archives go to storage you own. Here it is a local MinIO bucket."
-coldctl destination add s3 --name minio --bucket "$BUCKET" --region us-east-1 \
+step "Add the archive bucket (S3-compatible)" \
+    "Archives go to storage you own. Here it is a throwaway local S3 emulator."
+coldctl destination add s3 --name bucket --bucket "$BUCKET" --region us-east-1 \
     --prefix "$PREFIX" --endpoint http://127.0.0.1:9000 --allow-http
-coldctl destination test minio
+coldctl destination test bucket
 
 step "Create a policy: completed orders older than 30 days" \
     "Policies are saved locally. Deletion is opt-in and off by default."
-coldctl policy create --name old-orders --source shop --destination minio \
+coldctl policy create --name old-orders --source shop --destination bucket \
     --schema shop --table orders --time-column created_at --older-than-days 30 \
     --equals-column status --equals-value completed --batch-size 1000
 
@@ -150,7 +154,11 @@ coldctl archive plan old-orders
 
 step "Archive to Parquet" \
     "Completed orders do not change, so we assert --source-stability immutable-rows."
-RUN_OUTPUT="$(coldctl archive run old-orders --source-stability immutable-rows 2>&1 | tee /dev/stderr)"
+# Copy the output to the terminal through an inherited descriptor: tee /dev/stderr
+# would reopen (and truncate) a log file when the demo's output is redirected.
+exec 3>&2
+RUN_OUTPUT="$(coldctl archive run old-orders --source-stability immutable-rows 2>&1 | tee >(cat >&3))"
+exec 3>&-
 JOB="$(printf '%s\n' "$RUN_OUTPUT" | sed -n 's/.*Archive job \([0-9A-Za-z-]*\):.*/\1/p' | head -n 1)"
 [ -n "$JOB" ] || die "could not find the archive job ID in the output above"
 
@@ -160,6 +168,7 @@ coldctl archive verify "$JOB"
 
 step "Look in the bucket" \
     "Plain Parquet files plus a manifest, under s3://$BUCKET/$PREFIX/$JOB/"
+duckdb_setup
 duckdb_query "SELECT count(*) AS parquet_files FROM glob('s3://$BUCKET/$PREFIX/$JOB/*.parquet');"
 duckdb_query "SELECT file FROM glob('s3://$BUCKET/$PREFIX/$JOB/*') ORDER BY file LIMIT 5;"
 
@@ -196,6 +205,5 @@ else
 fi
 cat <<EOF
 Look around:                 docker compose -f $HERE/compose.yaml exec coldctl coldctl jobs list
-Browse the bucket:           http://localhost:${QUICKSTART_MINIO_CONSOLE_PORT:-9001}  (quickstart / quickstart-secret)
 Clean up:                    $0 down
 EOF

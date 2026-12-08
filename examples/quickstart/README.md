@@ -4,7 +4,7 @@ See coldctl work end to end on your laptop in a few minutes, with one command an
 nothing to install except Docker.
 
 The demo starts a Postgres database holding two years of synthetic shop orders
-and a local S3-compatible bucket (MinIO). It then:
+and a local S3-compatible bucket. It then:
 
 1. connects coldctl to Postgres and runs `coldctl analyze` (read-only),
 2. adds the bucket and creates a policy for **completed orders older than 30 days**,
@@ -19,8 +19,6 @@ Postgres rows are **not deleted** unless you ask for it with `--delete`.
 - Docker with Compose v2 (`docker compose version`). Docker Desktop works on
   macOS, Windows (WSL 2) and Linux.
 - About 5 GB of free disk for the Rust build cache and images.
-- Port 9001 free on localhost for the optional MinIO console. Use
-  `QUICKSTART_MINIO_CONSOLE_PORT=9101 ./demo.sh` to pick another one.
 
 ## Run it
 
@@ -36,9 +34,13 @@ or from this directory:
 ./demo.sh
 ```
 
-The first run compiles coldctl from this checkout inside Docker, which takes
-several minutes once. Later runs reuse the image and skip the build. Every run
-starts from a fresh database.
+The first run compiles coldctl from this checkout inside Docker. On a recent
+laptop that took about 6 minutes in total; later runs reuse the image and finish
+in about 30 seconds. Every run starts from a fresh database and an empty bucket.
+
+The bucket is the [moto](https://github.com/getmoto/moto) S3 emulator, pinned to
+the same image coldctl's CI tests against. It keeps objects in memory, so the
+archive disappears when the demo stops.
 
 To also see verified deletion:
 
@@ -48,50 +50,76 @@ To also see verified deletion:
 
 ## What you will see
 
-Each step prints a numbered banner, the exact command, and its output. The
-configuration steps look like this:
+Each step prints a numbered banner, the exact command, and its output. These
+excerpts are from a real run; job IDs, dates and timings will differ.
+
+The database starts like this:
 
 ```text
-[2/11] Add the Postgres source
-Only the name of the password variable is saved, never the password.
-$ coldctl source add postgres --name shop --url 'postgres://shop@postgres:5432/shop?sslmode=disable' --password-env PGPASSWORD
-✓ Source 'shop' configured. Run `coldctl source test shop` to check access.
-
-[5/11] Add the archive bucket (MinIO, S3-compatible)
-Archives go to storage you own. Here it is a local MinIO bucket.
-$ coldctl destination add s3 --name minio --bucket coldctl-archive --region us-east-1 --prefix quickstart --endpoint http://127.0.0.1:9000 --allow-http
-✓ S3 destination 'minio' configured. Run destination test to check access.
-
-[6/11] Create a policy: completed orders older than 30 days
-Policies are saved locally. Deletion is opt-in and off by default.
-$ coldctl policy create --name old-orders --source shop --destination minio --schema shop --table orders --time-column created_at --older-than-days 30 --equals-column status --equals-value completed --batch-size 1000
-✓ Policy 'old-orders' saved. Run `coldctl policy validate old-orders`.
+   table   |  rows   | size_on_disk
+-----------+---------+--------------
+ customers | 20,000  | 4112 kB
+ events    | 300,000 | 88 MB
+ orders    | 150,000 | 26 MB
 ```
 
-The archive and verify steps end with a summary in this form (your job ID and
-numbers will differ):
+`coldctl analyze` measures table sizes and estimates how much is older than the
+cutoff from Postgres's own statistics, without reading rows:
+
+```text
+[4/11] Analyze: what could you move out? (read-only)
+$ coldctl analyze shop
+Summary: rows older than 30 days (before 2026-11-08 UTC)
+  Candidate tables      3 of 3 (primary key + date/timestamp column)
+  Candidate size        118.8 MiB    measured (table + TOAST + indexes)
+  Older than cutoff     109.7 MiB    estimate, from planner statistics
+  Cost of old data      $0.01/month  estimate, at $0.115 per GB-month, assumed; set --storage-price
+
+Top candidates (size measured; older share, data and cost are estimates)
+  TABLE           COLUMN             SIZE    OLDER  OLD DATA      COST
+  shop.events     occurred_at    88.4 MiB     ~92%  ~81.4 MiB     ~$0.01/mo
+  shop.orders     created_at     26.4 MiB     ~92%  ~24.2 MiB     ~$0.00/mo
+  shop.customers  created_at      4.0 MiB    ~100%  ~4.0 MiB      ~$0.00/mo
+```
+
+The demo database is small, so the cost is cents. On a production database the
+same report runs in seconds and the numbers are in gigabytes.
+
+Archiving and verifying the completed orders:
 
 ```text
 [8/11] Archive to Parquet
 $ coldctl archive run old-orders --source-stability immutable-rows
-✓ Archive job <job-id>: Completed.
-Rows: <rows> | Parquet files: <files> | Bytes: <bytes>
-Archive: s3://coldctl-archive/quickstart/<job-id>
+✓ Archive job 9f7b8d6a-03c4-40ef-8f21-33d67dfe27d0: Completed.
+Rows: 132450 | Parquet files: 133 | Bytes: 8848179
+Archive: s3://coldctl-archive/quickstart/9f7b8d6a-03c4-40ef-8f21-33d67dfe27d0
 Source rows were not deleted.
 
 [9/11] Verify the archive
-$ coldctl archive verify <job-id>
-✓ Verified <job-id>: <rows> rows in <files> files in <seconds> seconds.
+$ coldctl archive verify 9f7b8d6a-03c4-40ef-8f21-33d67dfe27d0
+✓ Verified 9f7b8d6a-03c4-40ef-8f21-33d67dfe27d0: 132450 rows in 133 files in 1.810 seconds.
 ```
 
-The seed data has 150,000 orders, so expect roughly 130,000 archived orders in
-about 130 Parquet files (one file per 1,000-row batch). The demo then queries
-them in place with DuckDB: total count and revenue, orders per month, and one
-customer's order history.
+The archive took 12 seconds. The demo then queries the Parquet files in place
+with DuckDB: total count and revenue, orders per month, and one customer's
+order history.
 
-> These excerpts come from running the configuration commands directly. The full
-> Docker run has not yet been captured for this README; replace the placeholder
-> blocks with real output after the first end-to-end run.
+With `--delete`, every archived row is compared with the archive before it is
+removed, and the table shrinks:
+
+```text
+[12/12] Delete the archived rows from Postgres (opt-in)
+$ coldctl archive delete <job-id> --confirm-delete --confirm-original-source
+  "rows_processed": 132450,
+  "rows_deleted": 132450,
+  "rows_deferred": 0,
+  ...
+
+The demo database now:
+   table   |  rows   | size_on_disk
+-----------+---------+--------------
+ orders    | 17,550  | 3224 kB
+```
 
 ## What the demo does not hide
 
@@ -130,16 +158,14 @@ docker compose -f examples/quickstart/compose.yaml exec postgres psql -U shop -d
 docker compose -f examples/quickstart/compose.yaml exec coldctl duckdb
 ```
 
-In DuckDB, connect to the bucket first:
+The demo stores DuckDB's S3 settings, so you can query right away. If you
+start DuckDB some other way, connect to the bucket first:
 
 ```sql
 CREATE SECRET (TYPE s3, KEY_ID 'quickstart', SECRET 'quickstart-secret',
   REGION 'us-east-1', ENDPOINT '127.0.0.1:9000', URL_STYLE 'path', USE_SSL false);
 SELECT count(*) FROM read_parquet('s3://coldctl-archive/quickstart/*/*.parquet');
 ```
-
-The MinIO console is at <http://localhost:9001> (user `quickstart`, password
-`quickstart-secret`).
 
 ## Clean up
 
@@ -183,7 +209,7 @@ default; `coldctl archive delete` removes only rows that match the verified arch
 
 | File | Purpose |
 | --- | --- |
-| `compose.yaml` | Postgres, MinIO, bucket creation and the coldctl container |
+| `compose.yaml` | Postgres, the S3 emulator, bucket creation and the coldctl container |
 | `seed.sql` | Synthetic `shop` schema: customers, orders and events over two years |
 | `Dockerfile` | Quickstart image: coldctl, the Postgres connector and the DuckDB CLI |
 | `demo.sh` | The numbered walkthrough; `--delete` and `down` options |

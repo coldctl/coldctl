@@ -2,7 +2,7 @@ use coldctl_core::{error::Error, paths::StatePaths, state};
 
 pub fn run(paths: &StatePaths) -> Result<(), Error> {
     let installation = state::status(paths)?;
-    println!("Coldctl\n");
+    println!("coldctl\n");
     println!("Version          {}", env!("CARGO_PKG_VERSION"));
     println!("Data directory   {}", paths.data_dir.display());
     match installation {

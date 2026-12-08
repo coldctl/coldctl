@@ -551,7 +551,7 @@ pub(super) fn print_plan(plan: &ArchivePlan, output: Output) -> Result<(), serde
         return Ok(());
     }
     println!(
-        "Coldctl archive plan\n\nPolicy       {}\nSource       {}\nTable        {}.{}\nTime column  {}\nCutoff (UTC) {}\nPrimary key  {}\nDestination  {}\nBatch rows   {}\nEstimated rows {}\nDelete       NO",
+        "coldctl archive plan\n\nPolicy       {}\nSource       {}\nTable        {}.{}\nTime column  {}\nCutoff (UTC) {}\nPrimary key  {}\nDestination  {}\nBatch rows   {}\nEstimated rows {}\nDelete       NO",
         text(&plan.policy.name),
         text(&plan.policy.source),
         text(&plan.policy.config.schema),

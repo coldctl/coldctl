@@ -72,7 +72,7 @@ pub(super) fn version(conn: &Connection) -> Result<i64, Error> {
             18,
         ] => Ok(18),
         _ => Err(Error::InvalidState(
-            "unsupported migration history; use a compatible Coldctl version".into(),
+            "unsupported migration history; use a compatible coldctl version".into(),
         )),
     }
 }
