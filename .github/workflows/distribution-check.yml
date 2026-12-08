@@ -73,8 +73,10 @@ jobs:
       # package.py builds, runs init/status on the exact binary, and archives it.
       - run: python scripts/package.py --target "$TARGET" --require-clean
       - run: python scripts/package.py --target "$TARGET" --component coldctl-connector-postgres --require-clean
-      - name: Connector registry and platform tests
-        run: cargo test --locked -p coldctl-core --lib connectors
+      - name: Connector registry, platform and storage-path tests
+        run: |
+          cargo test --locked -p coldctl-core --lib connectors
+          cargo test --locked -p coldctl-core --lib fs_security
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: qualification-${{ github.sha }}-aarch64-apple-darwin-unsigned

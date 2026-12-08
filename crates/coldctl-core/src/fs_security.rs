@@ -10,7 +10,17 @@ fn failure(path: &Path, source: io::Error) -> Error {
 }
 
 /// Check every existing component, including ancestors and dangling links.
+///
+/// Links are rejected, except root-owned system links in root-owned directories
+/// that others cannot modify (macOS `/var` and `/tmp`, merged-`/usr` `/bin`).
+/// Only root can create those; their targets are checked the same way.
 pub(crate) fn check(path: &Path) -> Result<(), Error> {
+    check_within(path, 0)
+}
+
+const MAX_SYSTEM_LINKS: usize = 16;
+
+fn check_within(path: &Path, followed: usize) -> Result<(), Error> {
     let absolute = std::path::absolute(path).map_err(|e| failure(path, e))?;
     for component in absolute.ancestors() {
         match std::fs::symlink_metadata(component) {
@@ -22,6 +32,13 @@ pub(crate) fn check(path: &Path) -> Result<(), Error> {
                 };
                 #[cfg(not(windows))]
                 let linked = metadata.file_type().is_symlink();
+                if linked
+                    && followed < MAX_SYSTEM_LINKS
+                    && let Some(target) = trusted_system_link(component, &metadata)
+                {
+                    check_within(&target, followed + 1)?;
+                    continue;
+                }
                 if linked || (!metadata.is_file() && !metadata.is_dir()) {
                     return Err(failure(
                         component,
@@ -37,6 +54,32 @@ pub(crate) fn check(path: &Path) -> Result<(), Error> {
         }
     }
     Ok(())
+}
+
+/// The link's target, if `link` is a root-owned link in a root-owned directory
+/// that only root can change (not group/other writable, or sticky).
+#[cfg(unix)]
+fn trusted_system_link(link: &Path, metadata: &std::fs::Metadata) -> Option<std::path::PathBuf> {
+    use std::os::unix::fs::MetadataExt;
+    let parent = link.parent()?;
+    let directory = std::fs::symlink_metadata(parent).ok()?;
+    if !directory.is_dir() || !system_owned(metadata.uid(), directory.uid(), directory.mode()) {
+        return None;
+    }
+    let target = std::fs::read_link(link).ok()?;
+    Some(parent.join(target))
+}
+
+#[cfg(not(unix))]
+fn trusted_system_link(_: &Path, _: &std::fs::Metadata) -> Option<std::path::PathBuf> {
+    None
+}
+
+#[cfg(unix)]
+fn system_owned(link_uid: u32, directory_uid: u32, directory_mode: u32) -> bool {
+    let writable_by_others = directory_mode & 0o022 != 0;
+    let sticky = directory_mode & 0o1000 != 0;
+    link_uid == 0 && directory_uid == 0 && (!writable_by_others || sticky)
 }
 
 /// Newly created Unix directories are owner-only. Existing ACLs/modes are not changed.
@@ -124,6 +167,36 @@ mod tests {
         assert!(sqlite(&link.join("state.db")).is_err());
         assert!(!real.join("state.db").exists());
         std::fs::remove_dir(&link).unwrap();
+    }
+    #[cfg(unix)]
+    #[test]
+    fn only_root_owned_links_in_root_controlled_directories_are_trusted() {
+        assert!(system_owned(0, 0, 0o40755));
+        assert!(system_owned(0, 0, 0o41777)); // sticky, e.g. /tmp
+        assert!(!system_owned(1000, 0, 0o40755)); // user-owned link
+        assert!(!system_owned(0, 1000, 0o40755)); // in a user-owned directory
+        assert!(!system_owned(0, 0, 0o40777)); // others can replace the link
+        assert!(!system_owned(0, 0, 0o40775)); // group can replace the link
+    }
+    #[cfg(unix)]
+    #[test]
+    fn system_links_like_macos_var_and_merged_usr_bin_are_accepted() {
+        use std::os::unix::fs::MetadataExt;
+        // macOS: /var and /tmp; Ubuntu with merged /usr: /bin and /lib.
+        let system_link = ["/var", "/tmp", "/bin", "/lib"]
+            .into_iter()
+            .map(Path::new)
+            .find(|p| {
+                std::fs::symlink_metadata(p)
+                    .is_ok_and(|m| m.file_type().is_symlink() && m.uid() == 0)
+            });
+        let Some(link) = system_link else {
+            return; // no root-owned system link on this host
+        };
+        check(&link.join("coldctl-test-missing/state")).unwrap();
+        // The system temporary directory (under /var/folders on macOS) must work.
+        let temp = tempfile::tempdir().unwrap();
+        create_dir(&temp.path().join("state")).unwrap();
     }
     #[cfg(unix)]
     #[test]
