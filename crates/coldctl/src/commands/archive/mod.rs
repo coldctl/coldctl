@@ -609,13 +609,14 @@ pub(super) fn print_plan(plan: &ArchivePlan, output: Output) -> Result<(), serde
 
 /// Standing caveats that hold for every export from a connector. Anything not
 /// recognised here is treated as needing review, so new warnings stay prominent.
-const STANDING_NOTES: [&str; 6] = [
+const STANDING_NOTES: [&str; 7] = [
     "Export uses per-batch snapshots",
     "Numeric/date/timestamp/UUID/JSON columns are stored losslessly",
     "Rows larger than 64 KiB",
     "Planner total cost:",
     "Estimated rows and source bytes do not predict Parquet size",
     "Endpoint and database/table OIDs cannot reliably detect",
+    "Most of the table qualifies",
 ];
 
 fn stability_flag(value: coldctl_core::archive::planner::SourceStability) -> &'static str {
