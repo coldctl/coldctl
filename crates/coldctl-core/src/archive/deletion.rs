@@ -29,6 +29,19 @@ pub(crate) async fn run_mode(
     options: Options,
     require_empty_children: bool,
 ) -> Result<store::Progress, Error> {
+    let mut basis = None;
+    let mut progress = run_verified(paths, id, options, require_empty_children, &mut basis).await?;
+    progress.archive_verification = basis;
+    Ok(progress)
+}
+
+async fn run_verified(
+    paths: &StatePaths,
+    id: &str,
+    options: Options,
+    require_empty_children: bool,
+    basis: &mut Option<&'static str>,
+) -> Result<store::Progress, Error> {
     if !options.confirm_delete || !options.confirm_original_source || options.max_batches == Some(0)
     {
         return Err(Error::Archive(
@@ -61,7 +74,7 @@ pub(crate) async fn run_mode(
         ));
     }
     let _policy_lock = checkpoint::policy_lock(paths, &job.plan.policy.id)?;
-    verifier::verify_observed(paths, id, None)?;
+    *basis = Some(verifier::verify_for_deletion(paths, id)?);
     let journal = checkpoint::load(paths, id)?;
     let manifest = journal
         .manifest

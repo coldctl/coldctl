@@ -251,5 +251,44 @@ mod tests {
         });
         assert!(sink.verify(&object).is_err());
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1); // Read-back temp files are gone.
+        // An unversioned bucket gives no version identity, so deletion re-verifies fully.
+        assert!(object.version.is_none());
+        assert!(!sink.confirm_version(&object).unwrap());
+    }
+    #[test]
+    #[ignore = "requires COLDCTL_TEST_S3_ENDPOINT, fixture AWS credentials and versioned coldctl-versioned bucket"]
+    fn s3_emulator_versioned_bucket_binds_reads_to_recorded_versions() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut config = config();
+        config.bucket = "coldctl-versioned".into();
+        config.endpoint = Some(std::env::var("COLDCTL_TEST_S3_ENDPOINT").unwrap());
+        let sink = S3Destination::new(config.clone(), dir.path().to_owned()).unwrap();
+        let source = dir.path().join("input");
+        std::fs::write(&source, b"original").unwrap();
+        let object = sink.put_file("job/batch.parquet", &source).unwrap();
+        let recorded = object
+            .version
+            .clone()
+            .expect("versioned bucket reports a version");
+        assert!(sink.confirm_version(&object).unwrap());
+        // Another actor overwrites the key: the recorded version is still what is read.
+        runtime().unwrap().block_on(async {
+            config
+                .build()
+                .unwrap()
+                .put(
+                    &config.key(&object.key).unwrap(),
+                    bytes::Bytes::from_static(b"tampered").into(),
+                )
+                .await
+                .unwrap();
+        });
+        assert_eq!(sink.verify(&object).unwrap(), Some(recorded.clone()));
+        assert!(sink.confirm_version(&object).unwrap());
+        // A receipt naming a version that does not exist is refused.
+        let mut forged = object.clone();
+        forged.version = Some("not-a-real-version".into());
+        assert!(sink.confirm_version(&forged).is_err());
+        assert!(sink.verify(&forged).is_err());
     }
 }

@@ -17,6 +17,10 @@ pub struct Progress {
     pub deletion_mode: String,
     pub attribution_baseline: String,
     pub completed: bool,
+    /// How this run established the archive before touching the source:
+    /// `version_bound_incremental` or `full_content` (R10b).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub archive_verification: Option<&'static str>,
 }
 fn open(paths: &StatePaths, write: bool) -> Result<rusqlite::Connection, Error> {
     let conn = open_initialized(paths, write)?;
@@ -37,6 +41,7 @@ pub fn show(paths: &StatePaths, id: &str) -> Result<Option<Progress>, Error> {
     conn.query_row(&format!("SELECT job_id,manifest_sha256,batches,rows_processed,rows_deleted,rows_absent,completed,{extras} FROM archive_deletions WHERE job_id=?1"), [id], |r| Ok(Progress {
         job_id:r.get(0)?,manifest_sha256:r.get(1)?,batches:r.get(2)?,rows_processed:r.get(3)?,rows_deleted:r.get(4)?,rows_absent:r.get(5)?,completed:r.get(6)?,
         rows_deferred:r.get(7)?,rows_absent_uncertain:r.get(8)?,deletion_mode:r.get(9)?,attribution_baseline:r.get(10)?,
+        archive_verification:None,
     })).optional().map_err(sql_error)
 }
 pub(crate) fn start(paths: &StatePaths, id: &str, hash: &str) -> Result<Progress, Error> {

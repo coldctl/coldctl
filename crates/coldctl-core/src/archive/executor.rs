@@ -359,12 +359,16 @@ async fn execute_observed(
     }
 }
 
+/// Publish (or confirm an earlier publication of) `expected`, returning the
+/// provider version identity of the verified object, if it has one.
 pub(crate) fn publish(
     destination: &dyn ArchiveDestination,
     expected: &StoredObject,
     source: &std::path::Path,
-) -> Result<(), Error> {
+) -> Result<Option<String>, Error> {
     match destination.exists(&expected.key) {
+        // A crash after upload: the read-back proves the content, and its version
+        // becomes the recorded identity.
         Ok(true) => destination.verify(expected),
         Ok(false) => {
             let (bytes, sha256) = fingerprint(source)?;
@@ -380,7 +384,7 @@ pub(crate) fn publish(
             {
                 return Err(Error::Archive("published object differs from checkpoint"));
             }
-            Ok(())
+            Ok(stored.version)
         }
         Err(error) => Err(error),
     }
@@ -550,6 +554,7 @@ async fn export(
                             key: format!("{id}/batch-{sequence:08}.parquet"),
                             bytes: staged.bytes,
                             sha256: staged.sha256,
+                            version: None,
                         },
                         rows: batch.rows.len() as i64,
                         last_key: batch.last_key,
@@ -578,7 +583,8 @@ async fn export(
             return Ok(());
         }
         progress.stage(Stage::Publishing)?;
-        publish(
+        let mut entry = entry;
+        entry.batch.object.version = publish(
             destination.as_ref(),
             &entry.batch.object,
             &staging.object_path(&entry.staged_key)?,
@@ -607,10 +613,11 @@ async fn export(
     progress.stage(Stage::Manifest)?;
     let file = manifest_file(paths, id, &job.plan, checkpoint.upper)?;
     let (bytes, sha256) = fingerprint(file.path())?;
-    let object = StoredObject {
+    let mut object = StoredObject {
         key: format!("{id}/manifest.json"),
         bytes,
         sha256,
+        version: None,
     };
     if let Some(expected) = checkpoint.manifest {
         if expected.key != object.key
@@ -619,6 +626,7 @@ async fn export(
         {
             return Err(Error::Archive("manifest differs from durable checkpoint"));
         }
+        object = expected;
     } else {
         journal::manifest(paths, id, &object)?;
     }
@@ -626,7 +634,11 @@ async fn export(
         journal::pause(paths, id, "insufficient free space to publish manifest")?;
         return Ok(());
     }
-    publish(destination.as_ref(), &object, file.path())?;
+    let version = publish(destination.as_ref(), &object, file.path())?;
+    if version != object.version {
+        object.version = version;
+        journal::manifest(paths, id, &object)?;
+    }
     // Cancellation is cooperative; once finalization wins, the job is complete.
     if !journal::cancelled(paths, id)? {
         store::job_finish(paths, id, None)?;
@@ -1458,6 +1470,7 @@ mod tests {
                     key: format!("{}/batch-00000001.parquet", job.id),
                     bytes: obj.bytes,
                     sha256: obj.sha256,
+                    version: None,
                 },
                 rows: 2,
                 last_key: 2.into(),
@@ -1548,6 +1561,7 @@ mod tests {
                         key: format!("{}/batch-00000001.parquet", job.id),
                         bytes: object.bytes,
                         sha256: object.sha256,
+                        version: None,
                     },
                     rows: 2,
                     last_key: batch.last_key,
@@ -1628,6 +1642,115 @@ mod tests {
             );
         }
     }
+    fn memory_job(
+        versioned: bool,
+    ) -> (
+        tempfile::TempDir,
+        StatePaths,
+        store::Job,
+        crate::destination::memory::VersionedMemory,
+    ) {
+        let (temp, paths, old) = fixture();
+        let config = crate::destination::memory::MemoryConfig {
+            name: uuid::Uuid::new_v4().to_string(),
+            versioned,
+        };
+        let mut plan = old.plan;
+        plan.destination_config = Some(crate::destination::DestinationConfig::Memory(
+            config.clone(),
+        ));
+        let job = store::job_create(
+            &paths,
+            &plan,
+            "source",
+            "identity",
+            Some(3.into()),
+            &ExecutionControls::default(),
+        )
+        .unwrap();
+        (temp, paths, job, config.build())
+    }
+    #[tokio::test]
+    async fn versioned_archives_bind_deletion_evidence_and_reads_to_recorded_versions() {
+        let (_temp, paths, job, bucket) = memory_job(true);
+        let complete = execute(&paths, &job.id, &mut reader()).await.unwrap();
+        assert_eq!(complete.status, store::JobStatus::Completed);
+        let (entry, _) = journal::entry(&paths, &job.id, 1).unwrap().unwrap();
+        let recorded = entry.batch.object.version.clone().expect("batch version");
+        assert!(
+            journal::load(&paths, &job.id)
+                .unwrap()
+                .manifest
+                .unwrap()
+                .version
+                .is_some()
+        );
+        // Recorded versions alone are not evidence: the first deletion run verifies fully.
+        assert_eq!(
+            verifier::verify_for_deletion(&paths, &job.id).unwrap(),
+            "full_content"
+        );
+        assert_eq!(
+            verifier::verify_for_deletion(&paths, &job.id).unwrap(),
+            "version_bound_incremental"
+        );
+        // Another actor replaces the key. Evidence and reads stay on the verified version.
+        bucket.overwrite(&entry.batch.object.key, b"replacement at the same key");
+        assert_eq!(
+            verifier::verify_for_deletion(&paths, &job.id).unwrap(),
+            "version_bound_incremental"
+        );
+        assert_eq!(
+            crate::source::postgres_restore::read_batch(&paths, &complete, 1).unwrap(),
+            vec![vec![Some("1".into())], vec![Some("2".into())]]
+        );
+        assert!(verifier::verify(&paths, &job.id).unwrap().verified);
+        // A vanished recorded version is an error, never a silent fallback.
+        bucket.delete_version(&entry.batch.object.key, Some(&recorded));
+        assert!(verifier::verify_for_deletion(&paths, &job.id).is_err());
+        assert!(crate::source::postgres_restore::read_batch(&paths, &complete, 1).is_err());
+    }
+    #[tokio::test]
+    async fn unversioned_and_local_archives_fall_back_to_full_verification() {
+        let (_temp, paths, job, bucket) = memory_job(false);
+        execute(&paths, &job.id, &mut reader()).await.unwrap();
+        let (entry, _) = journal::entry(&paths, &job.id, 1).unwrap().unwrap();
+        assert!(entry.batch.object.version.is_none());
+        for _ in 0..2 {
+            assert_eq!(
+                verifier::verify_for_deletion(&paths, &job.id).unwrap(),
+                "full_content"
+            );
+        }
+        // Without version identity, full verification is what catches a replacement.
+        bucket.overwrite(&entry.batch.object.key, b"replacement at the same key");
+        assert!(verifier::verify_for_deletion(&paths, &job.id).is_err());
+        let (_temp, paths, job) = fixture();
+        execute(&paths, &job.id, &mut reader()).await.unwrap();
+        verifier::verify(&paths, &job.id).unwrap();
+        assert_eq!(
+            verifier::verify_for_deletion(&paths, &job.id).unwrap(),
+            "full_content"
+        );
+    }
+    #[tokio::test]
+    async fn recovered_publication_records_the_version_it_read_back() {
+        let (_temp, paths, job, _bucket) = memory_job(true);
+        let entry = pending(&paths, &job);
+        let sink = crate::destination::for_job(&job).unwrap();
+        let local = LocalDestination::new(job.plan.destination_path.clone()).unwrap();
+        // Upload succeeds, then the worker dies before the checkpoint commit.
+        let published = publish(
+            sink.as_ref(),
+            &entry.batch.object,
+            &local.object_path(&entry.staged_key).unwrap(),
+        )
+        .unwrap();
+        assert!(published.is_some());
+        execute(&paths, &job.id, &mut reader()).await.unwrap();
+        let (committed, _) = journal::entry(&paths, &job.id, 1).unwrap().unwrap();
+        assert_eq!(committed.batch.object.version, published);
+    }
     #[tokio::test]
     async fn recovers_manifest_publication_without_reading_source() {
         for already_published in [false, true] {
@@ -1647,6 +1770,7 @@ mod tests {
                 key: format!("{}/manifest.json", job.id),
                 bytes,
                 sha256,
+                version: None,
             };
             journal::manifest(&paths, &job.id, &object).unwrap();
             if already_published {

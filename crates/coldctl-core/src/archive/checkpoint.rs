@@ -115,7 +115,11 @@ pub(crate) fn commit(
 ) -> Result<(), Error> {
     let mut conn = store::open(paths, true)?;
     let tx = conn.transaction().map_err(db_error)?;
-    let changed=tx.execute("UPDATE archive_objects SET committed=1 WHERE job_id=?1 AND sequence=?2 AND committed=0",(id,sequence)).map_err(db_error)?;
+    // The receipt gains its provider version only after publication, so the
+    // committed metadata replaces the prepared copy.
+    let json =
+        serde_json::to_string(entry).map_err(|_| Error::Archive("cannot encode checkpoint"))?;
+    let changed=tx.execute("UPDATE archive_objects SET committed=1,metadata_json=?3 WHERE job_id=?1 AND sequence=?2 AND committed=0",(id,sequence,json)).map_err(db_error)?;
     if changed == 1 {
         let bytes = i64::try_from(entry.batch.object.bytes)
             .map_err(|_| Error::Archive("archive byte count overflow"))?;

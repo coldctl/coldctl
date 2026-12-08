@@ -107,6 +107,61 @@ fn verify_contents(paths: &StatePaths, id: &str) -> Result<Verification, Error> 
     })
 }
 
+/// Establish the archive before source deletion (R10b).
+///
+/// Full verification re-downloads and decodes every object. When an earlier full
+/// verification passed, and the manifest and every batch carry a provider version
+/// identity, that evidence is bound to exact immutable versions: it is enough to
+/// confirm each recorded version still exists with its recorded size and that the
+/// local journal still reproduces the manifest. Each batch is then read again, by
+/// that version and checksum, as deletion compares rows. Anything less (local
+/// storage, unversioned buckets, no prior verification, legacy receipts) falls
+/// back to full verification automatically. A recorded version that has vanished
+/// is an error, never a fallback.
+pub(crate) fn verify_for_deletion(paths: &StatePaths, id: &str) -> Result<&'static str, Error> {
+    let job = store::job_show(paths, id)?;
+    if job.status != store::JobStatus::Completed {
+        return Err(Error::Archive(
+            "verification requires a completed job; resume interrupted jobs first",
+        ));
+    }
+    let checkpoint = journal::load(paths, id)?;
+    let manifest = checkpoint
+        .manifest
+        .clone()
+        .ok_or(Error::Archive("missing manifest checkpoint"))?;
+    let mut receipts = vec![manifest.clone()];
+    for sequence in 1..=job.objects_created {
+        let (entry, committed) = journal::entry(paths, id, sequence)?
+            .ok_or(Error::Archive("missing batch checkpoint"))?;
+        if !committed {
+            return Err(Error::Archive("invalid batch checkpoint"));
+        }
+        receipts.push(entry.batch.object);
+    }
+    let versioned = receipts.iter().all(|r| r.version.is_some());
+    if job.imported || job.verified_at.is_none() || !versioned {
+        verify_observed(paths, id, None)?;
+        return Ok("full_content");
+    }
+    let expected = executor::manifest_file(paths, id, &job.plan, checkpoint.upper)?;
+    let (bytes, hash) = fingerprint(expected.path())?;
+    if manifest.key != format!("{id}/manifest.json")
+        || bytes != manifest.bytes
+        || hash != manifest.sha256
+    {
+        return Err(Error::Archive("manifest does not match job checkpoints"));
+    }
+    let destination = crate::destination::for_job(&job)?;
+    for receipt in &receipts {
+        if !destination.confirm_version(receipt)? {
+            verify_observed(paths, id, None)?;
+            return Ok("full_content");
+        }
+    }
+    Ok("version_bound_incremental")
+}
+
 pub(crate) fn verify_batches(paths: &StatePaths, job: &store::Job) -> Result<(), Error> {
     let checkpoint = journal::load(paths, &job.id)?;
     let destination = crate::destination::for_job(job)?;

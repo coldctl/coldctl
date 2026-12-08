@@ -107,10 +107,10 @@ impl ArchiveDestination for ObjectDestination {
         if payload.len() as u64 != bytes || format!("{:x}", Sha256::digest(&payload)) != sha256 {
             return Err(Error::Archive("staged object changed"));
         }
-        self.request(move |config| {
+        let written = self.request(move |config| {
             runtime()?.block_on(async {
                 // Create-only: never use head-then-unconditional-PUT or trust ETags as checksums.
-                config
+                let result = config
                     .build()?
                     .put_opts(
                         &config.key(key)?,
@@ -119,60 +119,64 @@ impl ArchiveDestination for ObjectDestination {
                     )
                     .await
                     .map_err(remote)?;
-                Ok(())
+                Ok(super::reliable_version(result.version))
             })
         })?;
         let object = StoredObject {
             key: key.to_owned(),
             bytes,
             sha256,
+            version: written,
         };
-        self.verify(&object)?;
+        // Read back the exact version just written; a provider that reports a
+        // different version for it is not trusted for version-bound evidence.
+        if self.verify(&object)? != object.version {
+            return Err(Error::Archive(
+                "remote object version changed during publication",
+            ));
+        }
         Ok(object)
     }
     fn read_verified(&self, object: &StoredObject) -> Result<File, Error> {
-        if object.bytes > MAX_OBJECT {
-            return Err(Error::Archive("sink object exceeds 128 MiB batch limit"));
-        }
-        crate::fs_security::create_dir(&self.staging)?;
-        if !LocalDestination::new(self.staging.clone())?.has_capacity(1024 * 1024, object.bytes)? {
-            return Err(Error::Archive(
-                "insufficient free space for remote read-back",
-            ));
-        }
-        let mut file = tempfile::tempfile_in(&self.staging).map_err(network)?;
+        self.read_observed(object).map(|(file, _)| file)
+    }
+    fn verify(&self, object: &StoredObject) -> Result<Option<String>, Error> {
+        self.read_observed(object).map(|(_, version)| version)
+    }
+    fn confirm_version(&self, object: &StoredObject) -> Result<bool, Error> {
+        let Some(version) = object.version.clone() else {
+            return Ok(false);
+        };
+        let expected = object.clone();
         self.request(move |config| {
             runtime()?.block_on(async {
                 let response = config
                     .build()?
-                    .get(&config.key(&object.key)?)
+                    .get_opts(
+                        &config.key(&expected.key)?,
+                        object_store::GetOptions {
+                            head: true,
+                            version: Some(version.clone()),
+                            ..Default::default()
+                        },
+                    )
                     .await
-                    .map_err(remote)?;
-                if response.meta.size != object.bytes {
-                    return Err(Error::Archive("remote object size mismatch"));
+                    .map_err(|error| match error {
+                        object_store::Error::NotFound { .. } => Error::Archive(
+                            "recorded archive object version no longer exists; run full verification",
+                        ),
+                        error => remote(error),
+                    })?;
+                if response.meta.size != expected.bytes
+                    || super::reliable_version(response.meta.version).is_some_and(|v| v != version)
+                {
+                    return Err(Error::Archive(
+                        "recorded archive object version does not match its receipt",
+                    ));
                 }
-                let mut stream = response.into_stream();
-                let mut hash = Sha256::new();
-                let mut count = 0u64;
-                while let Some(chunk) = stream.next().await {
-                    let chunk = chunk.map_err(remote)?;
-                    count = count.checked_add(chunk.len() as u64).ok_or_else(bad)?;
-                    if count > object.bytes {
-                        return Err(Error::Archive("remote object exceeds expected size"));
-                    }
-                    hash.update(&chunk);
-                    file.write_all(&chunk).map_err(network)?;
-                }
-                if count != object.bytes || format!("{:x}", hash.finalize()) != object.sha256 {
-                    return Err(Error::Archive("remote object checksum mismatch"));
-                }
-                file.seek(SeekFrom::Start(0)).map_err(network)?;
-                Ok(file)
+                Ok(true)
             })
         })
-    }
-    fn verify(&self, object: &StoredObject) -> Result<(), Error> {
-        self.read_verified(object).map(drop)
     }
     fn test_access(&self) -> Result<AccessCheck, Error> {
         let checked = LocalDestination::new(self.staging.clone())?.test_access()?;
@@ -222,5 +226,66 @@ impl ArchiveDestination for ObjectDestination {
         result?;
         cleanup?;
         Ok(checked)
+    }
+}
+impl ObjectDestination {
+    /// Download into a bounded temporary file, hashing as it streams. When the
+    /// receipt records a version, fetch exactly that version and insist the
+    /// provider served it.
+    fn read_observed(&self, object: &StoredObject) -> Result<(File, Option<String>), Error> {
+        if object.bytes > MAX_OBJECT {
+            return Err(Error::Archive("sink object exceeds 128 MiB batch limit"));
+        }
+        crate::fs_security::create_dir(&self.staging)?;
+        if !LocalDestination::new(self.staging.clone())?.has_capacity(1024 * 1024, object.bytes)? {
+            return Err(Error::Archive(
+                "insufficient free space for remote read-back",
+            ));
+        }
+        let mut file = tempfile::tempfile_in(&self.staging).map_err(network)?;
+        self.request(move |config| {
+            runtime()?.block_on(async {
+                let response = config
+                    .build()?
+                    .get_opts(
+                        &config.key(&object.key)?,
+                        object_store::GetOptions {
+                            version: object.version.clone(),
+                            ..Default::default()
+                        },
+                    )
+                    .await
+                    .map_err(remote)?;
+                if response.meta.size != object.bytes {
+                    return Err(Error::Archive("remote object size mismatch"));
+                }
+                let observed = super::reliable_version(response.meta.version.clone());
+                if object.version.is_some()
+                    && observed
+                        .as_ref()
+                        .is_some_and(|v| Some(v) != object.version.as_ref())
+                {
+                    return Err(Error::Archive("remote object version mismatch"));
+                }
+                let observed = observed.or_else(|| object.version.clone());
+                let mut stream = response.into_stream();
+                let mut hash = Sha256::new();
+                let mut count = 0u64;
+                while let Some(chunk) = stream.next().await {
+                    let chunk = chunk.map_err(remote)?;
+                    count = count.checked_add(chunk.len() as u64).ok_or_else(bad)?;
+                    if count > object.bytes {
+                        return Err(Error::Archive("remote object exceeds expected size"));
+                    }
+                    hash.update(&chunk);
+                    file.write_all(&chunk).map_err(network)?;
+                }
+                if count != object.bytes || format!("{:x}", hash.finalize()) != object.sha256 {
+                    return Err(Error::Archive("remote object checksum mismatch"));
+                }
+                file.seek(SeekFrom::Start(0)).map_err(network)?;
+                Ok((file, observed))
+            })
+        })
     }
 }

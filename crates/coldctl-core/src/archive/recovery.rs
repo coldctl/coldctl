@@ -206,6 +206,7 @@ fn load(directory: &Path) -> Result<Loaded, Error> {
         key: format!("{}/manifest.json", manifest.job_id),
         bytes: bytes.len() as u64,
         sha256: format!("{:x}", Sha256::digest(&bytes)),
+        version: None,
     };
     Ok(Loaded {
         manifest,

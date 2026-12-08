@@ -111,18 +111,23 @@ impl ArchiveDestination for LocalDestination {
             key: key.into(),
             bytes,
             sha256,
+            version: None,
         };
         self.verify(&object)?;
         Ok(object)
     }
-    fn verify(&self, object: &super::StoredObject) -> Result<(), Error> {
+    fn verify(&self, object: &super::StoredObject) -> Result<Option<String>, Error> {
         let (bytes, sha256) = fingerprint(&self.object_path(&object.key)?)?;
         if bytes != object.bytes || sha256 != object.sha256 {
             return Err(Error::Archive(
                 "archive object size/checksum verification failed",
             ));
         }
-        Ok(())
+        Ok(None)
+    }
+    /// Local files have no version identity; deletion always re-verifies contents.
+    fn confirm_version(&self, _: &super::StoredObject) -> Result<bool, Error> {
+        Ok(false)
     }
     /// A test writes only its unique create-new probe; existing files are never overwritten.
     fn test_access(&self) -> Result<AccessCheck, Error> {
