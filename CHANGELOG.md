@@ -3,6 +3,50 @@
 User-facing changes in each release. The release workflow copies the matching
 section into the GitHub release notes.
 
+## v0.1.4
+
+### New
+
+- **The quickstart demo runs the published release.** `scripts/demo.sh` now
+  pulls `ghcr.io/coldctl/coldctl-quickstart:<version>`, or builds that image
+  from the release's signed assets: the agent archive is checked against
+  `SHA256SUMS` and the PostgreSQL connector is installed through the signed
+  registry. Nothing is compiled, and the full demo takes about a minute instead
+  of about six. `--from-source` still compiles the checkout.
+- **Readable `archive delete` and `archive deletion-status`.** A short summary
+  (rows checked, deleted, left in source, already absent, how the archive was
+  verified) replaces the raw JSON. `--output json` prints the previous report
+  unchanged.
+- **`archive plan` groups its warnings** into "Review before running" (specific
+  to this table) and "Notes" (standing caveats). Warnings the CLI does not
+  recognise stay under Review.
+- When no index leads with the time column, `archive plan` suggests a
+  copy-paste `CREATE INDEX CONCURRENTLY` statement.
+
+### Changed
+
+- `archive run` repeats only the warnings that need review, plus a pointer to
+  the notes, instead of every caveat again. The preflight line shows free space
+  in GiB and the `--source-stability` value as typed.
+- `archive plan` no longer warns about a sequential scan when most of the table
+  qualifies; it notes that the scan is expected.
+- The quickstart uses the moto S3 emulator (MinIO images are no longer
+  published) and keeps its full log when output is redirected.
+- CLI messages use the product name "coldctl".
+
+### Platforms
+
+- Agents now ignore signed-catalog entries for platforms they do not recognise,
+  instead of rejecting the whole catalog, and recognise `aarch64-apple-darwin`.
+  This lets a later release add macOS connector packages without breaking 0.1.4
+  agents. macOS packages are not published in this release; see `RELEASING.md`.
+
+### Upgrading
+
+Stop workers and back up state (`coldctl state backup --to <file>`) before
+upgrading, then upgrade the agent and every installed connector to 0.1.4
+together. Rolling back needs the matching state backup.
+
 ## v0.1.3
 
 ### New
