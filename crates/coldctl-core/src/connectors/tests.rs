@@ -284,6 +284,30 @@ async fn wrong_platform_protocol_and_path_are_rejected_before_publication() {
     }
 }
 #[tokio::test]
+async fn catalog_entries_for_unknown_platforms_are_ignored_not_fatal() {
+    let f = Fixture::new();
+    let current = f.package("1.0.0", b"binary");
+    let mut future = f.package("1.0.0", b"other");
+    future.platform = "riscv64-unknown-linux-gnu".into();
+    future.files[0].name = "../not-checked-for-unknown-platforms".into();
+    f.publish(1, &[current, future], vec![], false);
+    f.configure();
+    // An older agent must keep working when a newer release adds a platform.
+    install(&f.paths, "postgres", "1.0.0", None, true)
+        .await
+        .unwrap();
+    assert_eq!(list(&f.paths).unwrap().len(), 1);
+}
+#[test]
+fn unknown_platforms_are_still_rejected_when_selected() {
+    let f = Fixture::new();
+    let mut p = f.package("1.0.0", b"binary");
+    p.platform = "riscv64-unknown-linux-gnu".into();
+    assert!(p.validate().is_err());
+    p.platform = "aarch64-apple-darwin".into();
+    assert!(p.validate().is_ok());
+}
+#[tokio::test]
 async fn offline_bundle_uses_existing_trust_and_runs_without_registry() {
     let f = Fixture::new();
     let p = f.package("1.0.0", b"binary");

@@ -63,7 +63,9 @@ detect_target() {
             TARGET="x86_64-unknown-linux-gnu"
             EXT="tar.gz"
             ;;
-        Darwin) unsupported "macOS ($arch)" ;;
+        Darwin)
+            err "macOS packages are not published yet. Run coldctl with Docker (https://github.com/$REPO/blob/main/DOCKER.md) or build it from source (https://github.com/$REPO/blob/main/CONTRIBUTING.md)."
+            ;;
         MINGW* | MSYS* | CYGWIN* | Windows_NT)
             err "on Windows, download coldctl-windows-x64.zip from https://github.com/$REPO/releases/latest and verify it against SHA256SUMS"
             ;;

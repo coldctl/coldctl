@@ -9,8 +9,17 @@ use std::collections::BTreeSet;
 
 pub const MAX_FILE: u64 = 256 * 1024 * 1024;
 pub const MAX_CATALOG: u64 = 4 * 1024 * 1024;
+/// Package platforms this agent understands. Signed catalogs may list others
+/// (added by later releases); those entries are ignored, never installed.
+pub const PLATFORMS: [&str; 3] = [
+    "x86_64-pc-windows-msvc",
+    "x86_64-unknown-linux-gnu",
+    "aarch64-apple-darwin",
+];
 pub fn platform() -> &'static str {
-    if cfg!(all(
+    if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+        "aarch64-apple-darwin"
+    } else if cfg!(all(
         target_os = "windows",
         target_arch = "x86_64",
         target_env = "msvc"
@@ -83,8 +92,7 @@ impl Package {
         if !["postgres", "mysql", "mongodb", "s3"].contains(&self.pin().id.as_str()) {
             return Err(fail("unsupported official connector ID"));
         }
-        if !["x86_64-pc-windows-msvc", "x86_64-unknown-linux-gnu"].contains(&self.platform.as_str())
-        {
+        if !PLATFORMS.contains(&self.platform.as_str()) {
             return Err(fail("unsupported package platform"));
         }
         semver::VersionReq::parse(&self.agent)
@@ -178,7 +186,11 @@ impl Catalog {
         }
         let mut ids = BTreeSet::new();
         for p in &self.packages {
-            p.validate()?;
+            // Entries for platforms added after this agent are skipped rather than
+            // failing the whole catalog; install still validates what it selects.
+            if PLATFORMS.contains(&p.platform.as_str()) {
+                p.validate()?;
+            }
             if !ids.insert((&p.pin().id, &p.pin().version, &p.platform)) {
                 return Err(fail("duplicate package identity in signed catalog"));
             }

@@ -57,7 +57,7 @@ def populate_package(folder, binary, root, info):
 def main():
     parser = argparse.ArgumentParser(__doc__)
     parser.add_argument("--check-inputs", action="store_true", help="Validate package documentation without building or publishing")
-    parser.add_argument("--target", required=False, choices=["x86_64-pc-windows-msvc", "x86_64-unknown-linux-gnu"])
+    parser.add_argument("--target", required=False, choices=["x86_64-pc-windows-msvc", "x86_64-unknown-linux-gnu", "aarch64-apple-darwin"])
     parser.add_argument("--require-clean", action="store_true")
     parser.add_argument("--component", choices=["coldctl", "coldctl-connector-postgres", "coldctl-connector-mysql", "coldctl-connector-mongodb"], default="coldctl")
     args = parser.parse_args()
