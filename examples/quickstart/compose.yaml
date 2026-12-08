@@ -42,10 +42,13 @@ services:
     restart: "no"
 
   coldctl:
-    build:
-      context: ../..
-      dockerfile: examples/quickstart/Dockerfile
-    image: coldctl-quickstart:local
+    # demo.sh picks the image: the published quickstart image for this version,
+    # a local build from that release's signed assets, or a source build
+    # (--from-source). It never builds here, so set QUICKSTART_IMAGE when running
+    # Compose by hand, e.g. after `scripts/demo.sh` has run once.
+    image: ${QUICKSTART_IMAGE:-coldctl-quickstart:local}
+    pull_policy: never
+    platform: linux/amd64
     init: true
     # Share the S3 emulator's network namespace so the bucket is reachable at
     # http://127.0.0.1:9000. coldctl only allows plain HTTP to loopback

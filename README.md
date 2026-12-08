@@ -25,8 +25,9 @@ than 30 days to Parquet, verifies every file, and queries the archive with
 DuckDB straight from the bucket. In a real run, 132,450 orders went into 133
 Parquet files in 12 seconds and were verified in under 2 seconds. Nothing is
 deleted unless you run `scripts/demo.sh --delete`; with it, the `orders` table
-went from 150,000 rows (26 MB) to 17,550 rows (3.2 MB). The first run builds
-coldctl inside Docker (about 6 minutes); later runs take about 30 seconds. Details and cleanup:
+went from 150,000 rows (26 MB) to 17,550 rows (3.2 MB). The demo uses the
+published coldctl release, so nothing is compiled: it takes about a minute, plus
+a one-time image download or build. Details and cleanup:
 [examples/quickstart](examples/quickstart/README.md).
 
 ## Try it on your database (read-only)
