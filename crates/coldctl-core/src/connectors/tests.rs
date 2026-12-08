@@ -304,8 +304,12 @@ fn unknown_platforms_are_still_rejected_when_selected() {
     let mut p = f.package("1.0.0", b"binary");
     p.platform = "riscv64-unknown-linux-gnu".into();
     assert!(p.validate().is_err());
-    p.platform = "aarch64-apple-darwin".into();
-    assert!(p.validate().is_ok());
+    // The fixture's executable is named for the host (connector.exe on Windows),
+    // so only relabel it as macOS where the naming matches.
+    if !cfg!(windows) {
+        p.platform = "aarch64-apple-darwin".into();
+        assert!(p.validate().is_ok());
+    }
 }
 #[tokio::test]
 async fn offline_bundle_uses_existing_trust_and_runs_without_registry() {
