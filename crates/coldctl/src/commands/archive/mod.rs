@@ -1,4 +1,4 @@
-use crate::output::{Output, text};
+use crate::output::{Output, bytes, text};
 use clap::{Args as ClapArgs, Subcommand};
 use coldctl_core::{
     archive::{
@@ -334,14 +334,20 @@ pub async fn run(args: Args, paths: &StatePaths) -> Result<(), Box<dyn std::erro
                 },
             )
             .await?;
-            println!("{}", serde_json::to_string_pretty(&report)?);
+            if matches!(args.output, Output::Json) {
+                println!("{}", serde_json::to_string_pretty(&report)?);
+            } else {
+                print_deletion(&report);
+            }
         }
         Command::DeletionStatus { id } => {
             coldctl_core::state::archive::job_show(paths, &id)?;
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&coldctl_core::state::deletion::show(paths, &id)?)?
-            );
+            let progress = coldctl_core::state::deletion::show(paths, &id)?;
+            match (&progress, args.output) {
+                (_, Output::Json) => println!("{}", serde_json::to_string_pretty(&progress)?),
+                (Some(progress), Output::Table) => print_deletion(progress),
+                (None, Output::Table) => println!("No deletion has started for job {}.", text(&id)),
+            }
         }
         Command::Restore {
             id,
@@ -504,9 +510,14 @@ pub async fn run(args: Args, paths: &StatePaths) -> Result<(), Box<dyn std::erro
                     progress: progress.observer(),
                 },
                 |plan| {
-                    for warning in &plan.warnings { eprintln!("! {}",text(warning)); }
+                    // Notes were shown by `archive plan`; repeat only what needs attention.
+                    let (review, notes) = split_warnings(&plan.warnings);
+                    for warning in review { eprintln!("! {}", text(warning)); }
+                    if !notes.is_empty() {
+                        eprintln!("{} standing notes apply; see `coldctl archive plan {}`.", notes.len(), text(&plan.policy.name));
+                    }
                     if let Some(safety)=&plan.safety {
-                        eprintln!("Preflight: {:?}; {} bytes available, {} bytes minimum. Source stability is an operator assertion.",safety.source_stability,safety.available_bytes_at_preflight,safety.minimum_free_bytes);
+                        eprintln!("Preflight: {} free ({} minimum). --source-stability {} is your assertion.", bytes(safety.available_bytes_at_preflight), bytes(safety.minimum_free_bytes), stability_flag(safety.source_stability));
                     }
                 },
             )
@@ -577,11 +588,107 @@ pub(super) fn print_plan(plan: &ArchivePlan, output: Output) -> Result<(), serde
     ) {
         println!("Equality     {} = {}", text(column), text(value));
     }
-    for warning in &plan.warnings {
-        println!("! {}", text(warning));
+    let (review, notes) = split_warnings(&plan.warnings);
+    if !review.is_empty() {
+        println!("\nReview before running");
+        for warning in review {
+            println!("! {}", text(warning));
+        }
     }
-    println!("No data or archive files have been modified. Storage access is checked during run.");
+    if !notes.is_empty() {
+        println!("\nNotes");
+        for note in notes {
+            println!("  - {}", text(note));
+        }
+    }
+    println!(
+        "\nNo data or archive files have been modified. Storage access is checked during run."
+    );
     Ok(())
+}
+
+/// Standing caveats that hold for every export from a connector. Anything not
+/// recognised here is treated as needing review, so new warnings stay prominent.
+const STANDING_NOTES: [&str; 6] = [
+    "Export uses per-batch snapshots",
+    "Numeric/date/timestamp/UUID/JSON columns are stored losslessly",
+    "Rows larger than 64 KiB",
+    "Planner total cost:",
+    "Estimated rows and source bytes do not predict Parquet size",
+    "Endpoint and database/table OIDs cannot reliably detect",
+];
+
+fn stability_flag(value: coldctl_core::archive::planner::SourceStability) -> &'static str {
+    use coldctl_core::archive::planner::SourceStability::*;
+    match value {
+        ImmutableRows => "immutable-rows",
+        QuiescentCopy => "quiescent-copy",
+        LiveValues => "live-values",
+    }
+}
+
+fn split_warnings(warnings: &[String]) -> (Vec<&String>, Vec<&String>) {
+    warnings
+        .iter()
+        .partition(|w| !STANDING_NOTES.iter().any(|note| w.starts_with(note)))
+}
+
+fn print_deletion(report: &coldctl_core::state::deletion::Progress) {
+    if report.completed {
+        crate::output::success(&format!(
+            "Deletion complete for job {}.",
+            text(&report.job_id)
+        ));
+    } else {
+        println!(
+            "Deletion paused for job {}; run the same command to continue.",
+            text(&report.job_id)
+        );
+    }
+    println!(
+        "Rows checked: {} | Deleted: {} | Left in source (changed since archive): {} | Already absent: {}",
+        report.rows_processed, report.rows_deleted, report.rows_deferred, report.rows_absent
+    );
+    match report.archive_verification {
+        Some("full_content") => {
+            println!("Every archive file was re-verified before any row was deleted.")
+        }
+        Some("version_bound_incremental") => println!(
+            "Archive files were checked against their recorded object versions before deleting."
+        ),
+        _ => {}
+    }
+    if report.rows_deferred > 0 {
+        println!(
+            "! {} rows no longer match the archive and were not deleted.",
+            report.rows_deferred
+        );
+    }
+    if report.rows_absent_uncertain > 0 {
+        println!(
+            "! {} rows may have been deleted without a commit acknowledgement; check `coldctl archive deletion-status {}`.",
+            report.rows_absent_uncertain,
+            text(&report.job_id)
+        );
+    }
+    println!("Use --output json for the full report.");
+}
+
+#[cfg(test)]
+mod output_tests {
+    use super::split_warnings;
+    #[test]
+    fn standing_notes_are_separated_and_unknown_warnings_stay_prominent() {
+        let warnings = vec![
+            "Export uses per-batch snapshots; archive immutable cold rows.".to_string(),
+            "Planner selected a sequential scan; review filter indexes.".to_string(),
+            "Planner total cost: 12.00 (relative units, not seconds).".to_string(),
+            "Something new from a future connector.".to_string(),
+        ];
+        let (review, notes) = split_warnings(&warnings);
+        assert_eq!(review, vec![&warnings[1], &warnings[3]]);
+        assert_eq!(notes, vec![&warnings[0], &warnings[2]]);
+    }
 }
 
 #[derive(Clone, Copy, clap::ValueEnum)]

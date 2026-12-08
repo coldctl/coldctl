@@ -110,10 +110,9 @@ removed, and the table shrinks:
 ```text
 [12/12] Delete the archived rows from Postgres (opt-in)
 $ coldctl archive delete <job-id> --confirm-delete --confirm-original-source
-  "rows_processed": 132450,
-  "rows_deleted": 132450,
-  "rows_deferred": 0,
-  ...
+✓ Deletion complete for job <job-id>.
+Rows checked: 132450 | Deleted: 132450 | Left in source (changed since archive): 0 | Already absent: 0
+Every archive file was re-verified before any row was deleted.
 
 The demo database now:
    table   |  rows   | size_on_disk
