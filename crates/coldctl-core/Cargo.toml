@@ -13,7 +13,7 @@ ring = "0.17"
 anyhow = "1"
 coldctl-connector-protocol.workspace = true
 directories = "6"
-rusqlite = { version = "0.38", features = ["bundled", "backup"] }
+rusqlite = { version = "0.41", features = ["bundled", "backup"] }
 thiserror = "2"
 uuid = { version = "1", features = ["v4"] }
 serde = { version = "1", features = ["derive"] }
@@ -25,9 +25,9 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
 coldctl-connector-runtime = { path = "../coldctl-connector-runtime" }
 
 tempfile = "3"
-arrow-array = "56"
-arrow-schema = "56"
-parquet = { version = "56", default-features = false, features = ["arrow", "snap"] }
+arrow-array = "57.3.3"
+arrow-schema = "57.3.3"
+parquet = { version = "57.3.3", default-features = false, features = ["arrow", "snap"] }
 sha2 = "0.10"
 fs2 = "0.4"
 

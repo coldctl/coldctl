@@ -99,15 +99,15 @@ fn native(value: &Option<String>, kind: &str) -> Result<Value, Error> {
     })
 }
 fn equal(a: &Value, b: &Value, kind: &str) -> bool {
-    if kind == "float4" {
-        if let (Some(a), Some(b)) = (a.as_f64(), b.as_f64()) {
-            return (a as f32).to_bits() == (b as f32).to_bits();
-        }
+    if kind == "float4"
+        && let (Some(a), Some(b)) = (a.as_f64(), b.as_f64())
+    {
+        return (a as f32).to_bits() == (b as f32).to_bits();
     }
-    if kind == "float8" {
-        if let (Some(a), Some(b)) = (a.as_f64(), b.as_f64()) {
-            return a.to_bits() == b.to_bits();
-        }
+    if kind == "float8"
+        && let (Some(a), Some(b)) = (a.as_f64(), b.as_f64())
+    {
+        return a.to_bits() == b.to_bits();
     }
     a == b
 }

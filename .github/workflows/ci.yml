@@ -16,13 +16,13 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 35
     env:
-      RUSTUP_TOOLCHAIN: 1.88.0
+      RUSTUP_TOOLCHAIN: 1.89.0
       COLDCTL_ALLOW_UNVERIFIED_CONNECTOR: "1"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - run: rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
+      - run: rustup toolchain install 1.89.0 --profile minimal --component rustfmt --component clippy
       - run: cargo fmt --all -- --check
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
@@ -60,7 +60,7 @@ jobs:
           --health-cmd "pg_isready -U postgres"
           --health-interval 5s --health-timeout 5s --health-retries 12
     env:
-      RUSTUP_TOOLCHAIN: 1.88.0
+      RUSTUP_TOOLCHAIN: 1.89.0
       COLDCTL_ALLOW_UNVERIFIED_CONNECTOR: "1"
       COLDCTL_TEST_POSTGRES_URL: postgres://postgres:disposable_ci_password@localhost:5432/coldctl_test_source?sslmode=disable
       COLDCTL_TEST_RESTORE_URL: postgres://postgres:disposable_ci_password@localhost:5432/coldctl_test_restore?sslmode=disable
@@ -70,7 +70,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - run: rustup toolchain install 1.88.0 --profile minimal
+      - run: rustup toolchain install 1.89.0 --profile minimal
       - run: psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -c 'CREATE DATABASE coldctl_test_restore'
       - run: cargo build --locked -p coldctl-connector-postgres -p coldctl-connector-mysql -p coldctl-connector-mongodb
       - run: echo "COLDCTL_POSTGRES_CONNECTOR=$GITHUB_WORKSPACE/target/debug/coldctl-connector-postgres" >> "$GITHUB_ENV"
@@ -93,7 +93,7 @@ jobs:
           --health-cmd "mysqladmin ping -h localhost"
           --health-interval 5s --health-timeout 5s --health-retries 24
     env:
-      RUSTUP_TOOLCHAIN: 1.88.0
+      RUSTUP_TOOLCHAIN: 1.89.0
       COLDCTL_ALLOW_UNVERIFIED_CONNECTOR: "1"
       COLDCTL_TEST_MYSQL_URL: mysql://root:coldctl_disposable_mysql_phase4@localhost:3306/coldctl_test_source?sslmode=require
       COLDCTL_TEST_MYSQL_RESTORE_URL: mysql://root:coldctl_disposable_mysql_phase4@localhost:3306/coldctl_test_restore?sslmode=require
@@ -102,7 +102,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - run: rustup toolchain install 1.88.0 --profile minimal
+      - run: rustup toolchain install 1.89.0 --profile minimal
       - run: docker exec -i ${{ job.services.mysql.id }} sh < scripts/mysql_test_tls.sh
       - shell: bash
         run: |
@@ -117,14 +117,14 @@ jobs:
     runs-on: ubuntu-22.04
     timeout-minutes: 35
     env:
-      RUSTUP_TOOLCHAIN: 1.88.0
+      RUSTUP_TOOLCHAIN: 1.89.0
       COLDCTL_ALLOW_UNVERIFIED_CONNECTOR: "1"
       COLDCTL_TEST_MONGODB_PASSWORD: coldctl_mongodb_fixture_only
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - run: rustup toolchain install 1.88.0 --profile minimal
+      - run: rustup toolchain install 1.89.0 --profile minimal
       - shell: bash
         run: |
           docker run -d --init --name coldctl-mongo-ci -p 127.0.0.1:15443:27017 -v "$GITHUB_WORKSPACE/scripts:/fixture:ro" --entrypoint sh mongo:8.0@sha256:b9924c330a8bbc5800fe9c69f04a84e221eca7b28fd049a0354147d9908fa142 /fixture/mongodb_test_start.sh
@@ -151,7 +151,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     env:
-      RUSTUP_TOOLCHAIN: 1.88.0
+      RUSTUP_TOOLCHAIN: 1.89.0
       AWS_ACCESS_KEY_ID: coldctl_fixture
       AWS_SECRET_ACCESS_KEY: coldctl_fixture_only
       COLDCTL_TEST_S3_ENDPOINT: http://127.0.0.1:19000
@@ -159,7 +159,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - run: rustup toolchain install 1.88.0 --profile minimal
+      - run: rustup toolchain install 1.89.0 --profile minimal
       - shell: bash
         run: |
           docker compose -f scripts/compose.s3.yml up -d
@@ -174,14 +174,14 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     env:
-      RUSTUP_TOOLCHAIN: 1.88.0
+      RUSTUP_TOOLCHAIN: 1.89.0
       AZURE_STORAGE_ACCOUNT_KEY: Y29sZGN0bC1henVyaXRlLWZpeHR1cmUta2V5LW9ubHk=
       COLDCTL_TEST_AZURE_ENDPOINT: http://127.0.0.1:11000/coldctltest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - run: rustup toolchain install 1.88.0 --profile minimal
+      - run: rustup toolchain install 1.89.0 --profile minimal
       - run: docker compose -f scripts/compose.azure.yml up -d
       - run: python3 scripts/init-azurite.py
       - run: cargo test --locked -p coldctl-core --lib azure_ -- --ignored
@@ -191,13 +191,13 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     env:
-      RUSTUP_TOOLCHAIN: 1.88.0
+      RUSTUP_TOOLCHAIN: 1.89.0
       COLDCTL_TEST_GCS_ENDPOINT: http://127.0.0.1:14445
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-      - run: rustup toolchain install 1.88.0 --profile minimal
+      - run: rustup toolchain install 1.89.0 --profile minimal
       - run: docker compose -f scripts/compose.gcs.yml up -d
       - shell: bash
         run: |
@@ -220,12 +220,12 @@ jobs:
     runs-on: ubuntu-22.04
     timeout-minutes: 45
     env:
-      RUSTUP_TOOLCHAIN: 1.88.0
+      RUSTUP_TOOLCHAIN: 1.89.0
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - run: rustup toolchain install 1.88.0 --profile minimal
+      - run: rustup toolchain install 1.89.0 --profile minimal
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: '3.12'
@@ -253,13 +253,13 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
-      RUSTUP_TOOLCHAIN: 1.88.0
+      RUSTUP_TOOLCHAIN: 1.89.0
       COLDCTL_ALLOW_UNVERIFIED_CONNECTOR: "1"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - run: rustup toolchain install 1.88.0 --profile minimal
+      - run: rustup toolchain install 1.89.0 --profile minimal
       - run: cargo install cargo-audit --version 0.22.2 --locked
       - run: python scripts/test_audit.py
       - run: python scripts/audit.py
