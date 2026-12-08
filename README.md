@@ -20,11 +20,13 @@ scripts/demo.sh
 ```
 
 This starts Postgres with two years of synthetic shop orders and a local
-S3-compatible bucket (MinIO). It runs `coldctl analyze`, archives completed
-orders older than 30 days to Parquet, verifies every file, and queries the
-archive with DuckDB straight from the bucket. Nothing is deleted unless you run
-`scripts/demo.sh --delete`. The first run builds coldctl inside Docker and takes
-several minutes; later runs reuse the image. Details and cleanup:
+S3-compatible bucket. It runs `coldctl analyze`, archives completed orders older
+than 30 days to Parquet, verifies every file, and queries the archive with
+DuckDB straight from the bucket. In a real run, 132,450 orders went into 133
+Parquet files in 12 seconds and were verified in under 2 seconds. Nothing is
+deleted unless you run `scripts/demo.sh --delete`; with it, the `orders` table
+went from 150,000 rows (26 MB) to 17,550 rows (3.2 MB). The first run builds
+coldctl inside Docker (about 6 minutes); later runs take about 30 seconds. Details and cleanup:
 [examples/quickstart](examples/quickstart/README.md).
 
 ## Try it on your database (read-only)

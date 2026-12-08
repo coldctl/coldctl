@@ -30,7 +30,7 @@ pub enum Error {
         #[source]
         source: std::io::Error,
     },
-    #[error("Coldctl is not initialized; run `coldctl init` first")]
+    #[error("coldctl is not initialized; run `coldctl init` first")]
     NotInitialized,
     #[error("Invalid source configuration: {0}")]
     SourceConfiguration(&'static str),
@@ -242,7 +242,7 @@ impl Error {
             Self::NotInitialized => (
                 Configuration,
                 false,
-                "Coldctl is not initialized; run `coldctl init` first",
+                "coldctl is not initialized; run `coldctl init` first",
             ),
             Self::SourceNotFound => (
                 Configuration,

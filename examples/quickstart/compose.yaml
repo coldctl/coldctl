@@ -20,32 +20,25 @@ services:
       timeout: 3s
       retries: 90
 
-  minio:
-    image: ${QUICKSTART_MINIO_IMAGE:-minio/minio:RELEASE.2025-04-22T22-12-26Z}
-    command: ["server", "/data", "--console-address", ":9001"]
-    environment:
-      MINIO_ROOT_USER: quickstart
-      MINIO_ROOT_PASSWORD: quickstart-secret
-    ports:
-      # Browse the bucket at http://localhost:9001 (quickstart / quickstart-secret).
-      - "127.0.0.1:${QUICKSTART_MINIO_CONSOLE_PORT:-9001}:9001"
-    volumes:
-      - minio-data:/data
+  # S3-compatible bucket: the same pinned moto emulator coldctl's CI tests against.
+  # It keeps objects in memory, so the archive disappears with the container.
+  s3:
+    image: ${QUICKSTART_S3_IMAGE:-motoserver/moto:5.1.14@sha256:800719627036dc38dc699e9f314f624f2c98ac3d8bb754db078cb2698f08ee77}
+    command: ["-p", "9000"]
     healthcheck:
-      test: ["CMD", "mc", "ready", "local"]
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9000/moto-api/')"]
       interval: 2s
       timeout: 3s
       retries: 60
 
   create-bucket:
-    image: ${QUICKSTART_MINIO_IMAGE:-minio/minio:RELEASE.2025-04-22T22-12-26Z}
+    image: ${QUICKSTART_S3_IMAGE:-motoserver/moto:5.1.14@sha256:800719627036dc38dc699e9f314f624f2c98ac3d8bb754db078cb2698f08ee77}
     depends_on:
-      minio:
+      s3:
         condition: service_healthy
-    entrypoint: ["mc"]
-    command: ["mb", "--ignore-existing", "demo/coldctl-archive"]
-    environment:
-      MC_HOST_demo: http://quickstart:quickstart-secret@minio:9000
+    entrypoint: ["python", "-c"]
+    command:
+      - "import boto3; boto3.client('s3', endpoint_url='http://s3:9000', region_name='us-east-1', aws_access_key_id='quickstart', aws_secret_access_key='quickstart-secret').create_bucket(Bucket='coldctl-archive')"
     restart: "no"
 
   coldctl:
@@ -54,10 +47,10 @@ services:
       dockerfile: examples/quickstart/Dockerfile
     image: coldctl-quickstart:local
     init: true
-    # Share MinIO's network namespace so the bucket is reachable at
+    # Share the S3 emulator's network namespace so the bucket is reachable at
     # http://127.0.0.1:9000. coldctl only allows plain HTTP to loopback
     # emulators; real buckets use HTTPS. Postgres is still reached by name.
-    network_mode: "service:minio"
+    network_mode: "service:s3"
     depends_on:
       postgres:
         condition: service_healthy
@@ -74,5 +67,4 @@ services:
 
 volumes:
   postgres-data: {}
-  minio-data: {}
   coldctl-state: {}
