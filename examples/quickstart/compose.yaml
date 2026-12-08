@@ -1,0 +1,78 @@
+# coldctl quickstart: a disposable local demo. Run ./demo.sh from this directory
+# (or scripts/demo.sh from the repository root). All credentials below are
+# public demo values for containers that only listen inside this Compose project.
+name: coldctl-quickstart
+
+services:
+  postgres:
+    image: ${QUICKSTART_POSTGRES_IMAGE:-postgres:16}
+    environment:
+      POSTGRES_USER: shop
+      POSTGRES_PASSWORD: quickstart
+      POSTGRES_DB: shop
+    volumes:
+      - ./seed.sql:/docker-entrypoint-initdb.d/10-seed.sql:ro
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      # The init server only listens on a socket, so TCP success means seeding finished.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U shop -d shop"]
+      interval: 2s
+      timeout: 3s
+      retries: 90
+
+  minio:
+    image: ${QUICKSTART_MINIO_IMAGE:-minio/minio:RELEASE.2025-04-22T22-12-26Z}
+    command: ["server", "/data", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: quickstart
+      MINIO_ROOT_PASSWORD: quickstart-secret
+    ports:
+      # Browse the bucket at http://localhost:9001 (quickstart / quickstart-secret).
+      - "127.0.0.1:${QUICKSTART_MINIO_CONSOLE_PORT:-9001}:9001"
+    volumes:
+      - minio-data:/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 2s
+      timeout: 3s
+      retries: 60
+
+  create-bucket:
+    image: ${QUICKSTART_MINIO_IMAGE:-minio/minio:RELEASE.2025-04-22T22-12-26Z}
+    depends_on:
+      minio:
+        condition: service_healthy
+    entrypoint: ["mc"]
+    command: ["mb", "--ignore-existing", "demo/coldctl-archive"]
+    environment:
+      MC_HOST_demo: http://quickstart:quickstart-secret@minio:9000
+    restart: "no"
+
+  coldctl:
+    build:
+      context: ../..
+      dockerfile: examples/quickstart/Dockerfile
+    image: coldctl-quickstart:local
+    init: true
+    # Share MinIO's network namespace so the bucket is reachable at
+    # http://127.0.0.1:9000. coldctl only allows plain HTTP to loopback
+    # emulators; real buckets use HTTPS. Postgres is still reached by name.
+    network_mode: "service:minio"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      create-bucket:
+        condition: service_completed_successfully
+    environment:
+      PGPASSWORD: quickstart
+      AWS_ACCESS_KEY_ID: quickstart
+      AWS_SECRET_ACCESS_KEY: quickstart-secret
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    volumes:
+      - coldctl-state:/var/lib/coldctl
+
+volumes:
+  postgres-data: {}
+  minio-data: {}
+  coldctl-state: {}

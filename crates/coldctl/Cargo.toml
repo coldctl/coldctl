@@ -1,8 +1,8 @@
 [package]
 name = "coldctl"
-description = "CLI for analyzing, archiving, verifying, and restoring PostgreSQL data"
+description = "Keep your database lean. Move old rows out of Postgres into Parquet in your own bucket, verified row by row before anything is deleted."
 readme = "../../README.md"
-keywords = ["database", "archive", "postgresql", "parquet", "cli"]
+keywords = ["postgres", "archiving", "parquet", "data-retention", "s3"]
 categories = ["command-line-utilities", "database"]
 version.workspace = true
 edition.workspace = true

@@ -256,7 +256,7 @@ impl PostgresSource {
 
     async fn analyze_inner(&self) -> Result<coldctl_core::analysis::Analysis, Error> {
         let mut session = self.connect().await?;
-        let tx = session
+        let mut tx = session
             .client
             .build_transaction()
             .read_only(true)
@@ -295,10 +295,62 @@ impl PostgresSource {
                 );
             }
         }
+        let age_statistics = Self::read_age_statistics(&mut tx, &ids, &names).await;
         tx.commit()
             .await
             .map_err(|e| postgres_error("analyze", e))?;
-        Ok(coldctl_core::analysis::assess(discovery, statistics))
+        let mut analysis = coldctl_core::analysis::assess(discovery, statistics);
+        for entry in &mut analysis.tables {
+            for candidate in &mut entry.time_candidates {
+                candidate.age_statistics = age_statistics
+                    .get(&(
+                        entry.table.schema.clone(),
+                        entry.table.name.clone(),
+                        candidate.column.clone(),
+                    ))
+                    .cloned();
+            }
+        }
+        Ok(analysis)
+    }
+
+    /// Optional: existing pg_stats for time columns. Any failure leaves age estimates unknown
+    /// instead of failing the read-only analysis; the savepoint keeps the snapshot usable.
+    async fn read_age_statistics(
+        tx: &mut tokio_postgres::Transaction<'_>,
+        ids: &[u32],
+        names: &BTreeMap<u32, (String, String)>,
+    ) -> BTreeMap<(String, String, String), coldctl_core::analysis::AgeStatistics> {
+        let mut result = BTreeMap::new();
+        let Ok(savepoint) = tx.savepoint("coldctl_age_statistics").await else {
+            return result;
+        };
+        match savepoint
+            .query(include_str!("sql/age_statistics.sql"), &[&ids])
+            .await
+        {
+            Ok(rows) => {
+                for row in rows {
+                    let oid: u32 = row.get(0);
+                    if let Some((schema, table)) = names.get(&oid) {
+                        result.insert(
+                            (schema.clone(), table.clone(), row.get::<_, String>(1)),
+                            coldctl_core::analysis::AgeStatistics {
+                                null_fraction: row.get::<_, Option<f64>>(2).unwrap_or(0.0),
+                                histogram_bounds: row.get(3),
+                                most_common_values: row.get(4),
+                                most_common_frequencies: row.get(5),
+                            },
+                        );
+                    }
+                }
+                let _ = savepoint.commit().await;
+            }
+            Err(_) => {
+                let _ = savepoint.rollback().await;
+            }
+        }
+        result
     }
     async fn discover_inner(&self) -> Result<Discovery, Error> {
         let mut session = self.connect().await?;
