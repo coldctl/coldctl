@@ -1650,10 +1650,22 @@ mod tests {
         store::Job,
         crate::destination::memory::VersionedMemory,
     ) {
+        memory_job_with(versioned, false)
+    }
+    fn memory_job_with(
+        versioned: bool,
+        inconsistent: bool,
+    ) -> (
+        tempfile::TempDir,
+        StatePaths,
+        store::Job,
+        crate::destination::memory::VersionedMemory,
+    ) {
         let (temp, paths, old) = fixture();
         let config = crate::destination::memory::MemoryConfig {
             name: uuid::Uuid::new_v4().to_string(),
             versioned,
+            inconsistent,
         };
         let mut plan = old.plan;
         plan.destination_config = Some(crate::destination::DestinationConfig::Memory(
@@ -1732,6 +1744,21 @@ mod tests {
             verifier::verify_for_deletion(&paths, &job.id).unwrap(),
             "full_content"
         );
+    }
+    #[tokio::test]
+    async fn contradictory_provider_versions_are_not_used_as_evidence() {
+        // Like the GCS emulator: the read-back reports another version than the
+        // write did. Publication succeeds; the object stays on full verification.
+        let (_temp, paths, job, _bucket) = memory_job_with(true, true);
+        execute(&paths, &job.id, &mut reader()).await.unwrap();
+        let (entry, _) = journal::entry(&paths, &job.id, 1).unwrap().unwrap();
+        assert!(entry.batch.object.version.is_none());
+        for _ in 0..2 {
+            assert_eq!(
+                verifier::verify_for_deletion(&paths, &job.id).unwrap(),
+                "full_content"
+            );
+        }
     }
     #[tokio::test]
     async fn recovered_publication_records_the_version_it_read_back() {

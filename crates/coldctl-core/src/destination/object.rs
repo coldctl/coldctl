@@ -122,19 +122,16 @@ impl ArchiveDestination for ObjectDestination {
                 Ok(super::reliable_version(result.version))
             })
         })?;
-        let object = StoredObject {
+        let mut object = StoredObject {
             key: key.to_owned(),
             bytes,
             sha256,
             version: written,
         };
-        // Read back the exact version just written; a provider that reports a
-        // different version for it is not trusted for version-bound evidence.
-        if self.verify(&object)? != object.version {
-            return Err(Error::Archive(
-                "remote object version changed during publication",
-            ));
-        }
+        // Read back the exact version just written. The recorded identity is the
+        // one that read was bound to: none when the provider contradicts itself,
+        // which leaves this object on full verification.
+        object.version = self.verify(&object)?;
         Ok(object)
     }
     fn read_verified(&self, object: &StoredObject) -> Result<File, Error> {
@@ -167,14 +164,14 @@ impl ArchiveDestination for ObjectDestination {
                         ),
                         error => remote(error),
                     })?;
-                if response.meta.size != expected.bytes
-                    || super::reliable_version(response.meta.version).is_some_and(|v| v != version)
-                {
+                if response.meta.size != expected.bytes {
                     return Err(Error::Archive(
                         "recorded archive object version does not match its receipt",
                     ));
                 }
-                Ok(true)
+                // A provider that answers with another version may have ignored the
+                // request; that is not confirmation, so fall back to full verification.
+                Ok(super::reliable_version(response.meta.version).is_none_or(|v| v == version))
             })
         })
     }
@@ -259,15 +256,14 @@ impl ObjectDestination {
                 if response.meta.size != object.bytes {
                     return Err(Error::Archive("remote object size mismatch"));
                 }
-                let observed = super::reliable_version(response.meta.version.clone());
-                if object.version.is_some()
-                    && observed
-                        .as_ref()
-                        .is_some_and(|v| Some(v) != object.version.as_ref())
-                {
-                    return Err(Error::Archive("remote object version mismatch"));
-                }
-                let observed = observed.or_else(|| object.version.clone());
+                // The checksum below proves the content either way. The version is
+                // only an identity if the provider served the one requested.
+                let reported = super::reliable_version(response.meta.version.clone());
+                let observed = match (&object.version, reported) {
+                    (Some(requested), Some(reported)) if *requested != reported => None,
+                    (Some(requested), _) => Some(requested.clone()),
+                    (None, reported) => reported,
+                };
                 let mut stream = response.into_stream();
                 let mut hash = Sha256::new();
                 let mut count = 0u64;
