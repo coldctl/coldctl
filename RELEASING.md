@@ -68,10 +68,21 @@ three separate connectors on Windows and Linux. Download the
 days. These are unsigned qualification packages. They are not a published
 release or an installable signed connector registry.
 
-The same workflow also runs an unsigned, informational macOS build
-(`aarch64-apple-darwin`). It confirms the agent compiles and starts on macOS.
-It is not a supported package target: the connector registry has no macOS
-platform yet, so a macOS agent cannot install signed connectors.
+The same workflow also runs an unsigned, informational macOS job on Apple
+silicon (`aarch64-apple-darwin`, `macos-15`). It packages the base agent and the
+PostgreSQL connector with `scripts/package.py` and runs the connector registry
+tests. It does not gate the Windows/Linux packages.
+
+### Adding macOS to releases
+
+Agents from 0.1.4 recognise `aarch64-apple-darwin` and skip catalog entries for
+platforms they do not know. Agents up to 0.1.3 instead reject the whole signed
+catalog if any entry has an unknown platform, and they read the same
+`releases/latest/download/` registry. Adding macOS packages to the release
+matrix (`release.yml`) would therefore break connector installs for every
+0.1.1–0.1.3 user. Add the macOS matrix entry only once that is acceptable, for
+example at a release that also requires agents >= 0.1.4 (connector packages
+declare their agent range in `scripts/connector_targets.py`).
 
 ## Publishing a release
 

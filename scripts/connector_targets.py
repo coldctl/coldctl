@@ -48,7 +48,7 @@ def hello(binary):
 def main():
     parser = argparse.ArgumentParser(__doc__)
     parser.add_argument("--binary", type=Path, required=True)
-    parser.add_argument("--target", choices=["x86_64-pc-windows-msvc", "x86_64-unknown-linux-gnu"], required=True)
+    parser.add_argument("--target", choices=["x86_64-pc-windows-msvc", "x86_64-unknown-linux-gnu", "aarch64-apple-darwin"], required=True)
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[1]
