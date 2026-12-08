@@ -22,7 +22,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     env:
-      RUSTUP_TOOLCHAIN: 1.88.0
+      RUSTUP_TOOLCHAIN: 1.89.0
       CARGO_BUILD_JOBS: 2
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -31,7 +31,7 @@ jobs:
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
           python-version: '3.12'
-      - run: rustup toolchain install 1.88.0 --profile minimal --target ${{ matrix.target }}
+      - run: rustup toolchain install 1.89.0 --profile minimal --target ${{ matrix.target }}
       - run: python scripts/package.py --check-inputs
       - name: Build base agent and separate connector packages
         shell: bash
@@ -49,3 +49,39 @@ jobs:
         shell: bash
         run: |
           echo 'Base agent and optional connectors packaged. These workflow artifacts are unsigned qualification builds, not published releases or a signed connector registry.' >> "$GITHUB_STEP_SUMMARY"
+  # Informational macOS build: compiles and starts the base agent on Apple
+  # silicon. It does not package, sign or publish anything, and does not gate
+  # the Windows/Linux packages above. macOS is not yet a connector registry
+  # platform, so this build cannot install signed connectors.
+  macos-build:
+    needs: checks
+    runs-on: macos-14
+    timeout-minutes: 60
+    continue-on-error: true
+    env:
+      RUSTUP_TOOLCHAIN: 1.89.0
+      TARGET: aarch64-apple-darwin
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install 1.89.0 --profile minimal --target "$TARGET"
+      - run: cargo build --locked --release -p coldctl --target "$TARGET"
+      - name: Smoke-test the unsigned binary
+        shell: bash
+        run: |
+          binary="target/$TARGET/release/coldctl"
+          "$binary" --version
+          state="$(mktemp -d)"
+          "$binary" --data-dir "$state/state" init
+          "$binary" --data-dir "$state/state" status
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: qualification-${{ github.sha }}-aarch64-apple-darwin-unsigned
+          path: target/aarch64-apple-darwin/release/coldctl
+          if-no-files-found: error
+          retention-days: 14
+      - name: Record macOS scope
+        shell: bash
+        run: |
+          echo 'macOS (aarch64-apple-darwin): unsigned informational build of the base agent only. Not a supported package target; no connectors, packaging or signing.' >> "$GITHUB_STEP_SUMMARY"

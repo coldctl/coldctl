@@ -50,10 +50,10 @@ impl AzureConfig {
         if self.managed_identity && (self.endpoint.is_some() || self.allow_http) {
             return Err(bad());
         }
-        if let Some(id) = &self.managed_identity_client_id {
-            if !self.managed_identity || uuid::Uuid::parse_str(id).is_err() {
-                return Err(bad());
-            }
+        if let Some(id) = &self.managed_identity_client_id
+            && (!self.managed_identity || uuid::Uuid::parse_str(id).is_err())
+        {
+            return Err(bad());
         }
         if let Some(endpoint) = &self.endpoint {
             let url = url::Url::parse(endpoint).map_err(|_| bad())?;

@@ -86,10 +86,10 @@ impl MysqlArchive {
                 "MySQL retention requires DATE, DATETIME or TIMESTAMP",
             ));
         }
-        if let Some(equal) = &c.equals_column {
-            if !columns.iter().any(|col| col.name == *equal) {
-                return Err(bad());
-            }
+        if let Some(equal) = &c.equals_column
+            && !columns.iter().any(|col| col.name == *equal)
+        {
+            return Err(bad());
         }
         let cutoff_utc: String = self
             .conn
@@ -174,10 +174,10 @@ impl MysqlArchive {
             return Err(bad());
         }
         self.plan = Some(plan.clone());
-        if let Some(safety) = &plan.safety {
-            if self.source_identity(plan.table_oid).await? != safety.source_identity {
-                return Err(Error::Archive("MySQL source identity or schema changed"));
-            }
+        if let Some(safety) = &plan.safety
+            && self.source_identity(plan.table_oid).await? != safety.source_identity
+        {
+            return Err(Error::Archive("MySQL source identity or schema changed"));
         }
         Ok(())
     }

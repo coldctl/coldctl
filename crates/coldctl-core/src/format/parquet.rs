@@ -111,7 +111,7 @@ pub fn encode(
     let temp = tempfile::NamedTempFile::new().map_err(encoding_error)?;
     let properties = WriterProperties::builder()
         .set_key_value_metadata(if columns == crate::format::bson::columns() {
-            Some(vec![parquet::format::KeyValue::new(
+            Some(vec![parquet::file::metadata::KeyValue::new(
                 "coldctl.document_encoding".into(),
                 Some("bson-hex-v1".into()),
             )])

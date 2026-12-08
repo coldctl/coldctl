@@ -1,4 +1,4 @@
-FROM rust:1.88-bookworm AS rust
+FROM rust:1.89-bookworm AS rust
 FROM postgres:16-bookworm
 COPY --from=rust /usr/local/rustup /usr/local/rustup
 COPY --from=rust /usr/local/cargo /usr/local/cargo

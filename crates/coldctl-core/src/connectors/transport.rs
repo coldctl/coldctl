@@ -89,10 +89,10 @@ impl Transport for BoundedTransport {
             "file" => {
                 let path = url.to_file_path().map_err(|_| error())?;
                 crate::fs_security::check(&path).map_err(|_| error())?;
-                if let Ok(meta) = std::fs::metadata(&path) {
-                    if !meta.is_file() || meta.len() > cap {
-                        return Err(error());
-                    }
+                if let Ok(meta) = std::fs::metadata(&path)
+                    && (!meta.is_file() || meta.len() > cap)
+                {
+                    return Err(error());
                 }
                 FilesystemTransport.fetch(url).await?
             }
