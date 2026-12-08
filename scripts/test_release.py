@@ -79,6 +79,24 @@ class ReleaseTests(unittest.TestCase):
                     self.assertNotIn('PATH_TO_EXTRACTED_REGISTRY', notes)
                 self.assertNotIn('See RELEASING.md', notes)
 
+    def test_release_notes_include_matching_changelog_section(self):
+        import argparse
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            public_root = root / 'root.json'
+            public_root.write_text('{}')
+            changelog = root / 'CHANGELOG.md'
+            changelog.write_text('# Changelog\n\n## v1.2.4\n\n- newer\n\n## v1.2.3\n\n- analyze estimates\n\n## v1.2.2\n\n- older\n')
+            self.assertEqual(release.changelog_section('v1.2.3', changelog), '- analyze estimates')
+            self.assertEqual(release.changelog_section('v9.9.9', changelog), '')
+            self.assertEqual(release.changelog_section('v1.2.3', root / 'missing.md'), '')
+            args = argparse.Namespace(tag='v1.2.3', repo='coldctl/coldctl', out=root/'assets')
+            with patch.object(release, 'changelog_section', return_value='- analyze estimates'):
+                release.write_notes(args, '1.2.3', public_root)
+            notes = (root/'release-notes.md').read_text()
+            self.assertIn("## What's new\n\n- analyze estimates\n\n## Install", notes)
+            self.assertIn('coldctl connector install postgres --version 1.2.3\n', notes)
+
     def test_publish_refuses_existing_release_before_mutation(self):
         import argparse
         args = argparse.Namespace(tag='v1.2.3', repo='coldctl/coldctl')

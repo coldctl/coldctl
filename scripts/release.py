@@ -174,15 +174,34 @@ def smoke_registry(out, release_version, root, signed, work):
     subprocess.run([*command, 'connector', 'doctor'], check=True, timeout=60)
 
 
+def changelog_section(tag, path=None):
+    """Return the CHANGELOG.md section for `tag` (heading excluded), or '' if absent."""
+    path = path or ROOT / 'CHANGELOG.md'
+    if not path.is_file():
+        return ''
+    lines, section = path.read_text(encoding='utf-8').splitlines(), None
+    for line in lines:
+        if line.startswith('## '):
+            if section is not None:
+                break
+            if line[3:].strip() == tag:
+                section = []
+        elif section is not None:
+            section.append(line)
+    return '\n'.join(section or []).strip()
+
+
 def write_notes(args, release_version, root):
     out = args.out.resolve()
+    changes = changelog_section(args.tag)
+    changes = f"## What's new\n\n{changes}\n\n## Install\n\n" if changes else ''
     install = (f"coldctl connector install postgres --version {release_version} --file PATH_TO_EXTRACTED_REGISTRY"
                if '-' in args.tag else f"coldctl connector install postgres --version {release_version}")
     channel = ("PRERELEASE: extract this release's connector-registry.zip and use its offline registry in a separate data directory. Do not install this preview version from the stable registry."
                if '-' in args.tag else "Stable release: install connectors from the authenticated online registry.")
-    (out.parent / 'release-notes.md').write_text(f'''Coldctl {args.tag}
+    (out.parent / 'release-notes.md').write_text(f'''coldctl {args.tag}
 
-Download `coldctl-windows-x64.zip` or `coldctl-linux-x64.tar.gz`, extract it, and add the binary to PATH.
+{changes}Download `coldctl-windows-x64.zip` or `coldctl-linux-x64.tar.gz`, extract it, and add the binary to PATH.
 Database support is installed separately. Windows x64 and Linux x64 GNU are supported.
 Linux packages are built on Ubuntu 24.04; older glibc distributions are not qualified.
 
@@ -232,7 +251,7 @@ def publish(args):
     pages = json.loads(command('gh', 'api', '--paginate', '--slurp', f'repos/{args.repo}/releases?per_page=100'))
     if any(r['tag_name'] == args.tag for page in pages for r in page):
         raise ValueError('Release already exists; never overwrite published assets')
-    subprocess.run(['gh', 'release', 'create', args.tag, '--repo', args.repo, '--verify-tag', '--draft', '--title', f'Coldctl {args.tag}', '--notes-file', str(args.notes)], check=True)
+    subprocess.run(['gh', 'release', 'create', args.tag, '--repo', args.repo, '--verify-tag', '--draft', '--title', f'coldctl {args.tag}', '--notes-file', str(args.notes)], check=True)
     files = sorted(args.out.iterdir())
     for offset in range(0, len(files), 20):
         subprocess.run(['gh', 'release', 'upload', args.tag, '--repo', args.repo, *map(str, files[offset:offset+20])], check=True)
