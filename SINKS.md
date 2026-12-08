@@ -24,7 +24,7 @@ coldctl destination show customer-s3 --output json
 Use `--access-key-env`, `--secret-key-env` and optionally `--session-token-env` to
 reference different environment names. Only names are saved, never secret values.
 Credentials are resolved on storage operations; show/list work without them.
-Environment credentials remain supported. Use `--role-auth` for AWS web identity or EC2 IMDSv2 credentials with automatic refresh. See [cloud authentication](CLOUD_AUTH.md) for AWS and Azure identity modes.
+Environment credentials remain supported. Use `--role-auth` for AWS web identity or EC2 IMDSv2 credentials with automatic refresh. See the [online documentation](https://www.coldctl.com/docs) for AWS and Azure identity modes.
 
 Point a normal archive policy's `--destination` at `customer-s3`. The existing
 archive, resume, verify, restore, deletion and scheduler commands then use that

@@ -22,6 +22,82 @@ pub struct TimeCandidate {
     pub range_indexes: Vec<String>,
     /// These require checking the index predicate against a future policy.
     pub partial_range_indexes: Vec<String>,
+    /// Planner statistics (pg_stats) for this column, when the connector can read them.
+    /// Absent for connectors or columns without statistics; never computed by scanning rows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub age_statistics: Option<AgeStatistics>,
+}
+
+/// Existing planner statistics for a time column, as Unix epoch seconds (UTC).
+/// Values for `-infinity`/`infinity` are clamped to very large negative/positive numbers.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct AgeStatistics {
+    /// Fraction of rows whose value is NULL.
+    pub null_fraction: f64,
+    /// Equal-population histogram bounds, ascending. Excludes most-common values.
+    #[serde(default)]
+    pub histogram_bounds: Vec<f64>,
+    /// Most-common values and their row fractions (same length).
+    #[serde(default)]
+    pub most_common_values: Vec<f64>,
+    #[serde(default)]
+    pub most_common_frequencies: Vec<f64>,
+}
+
+impl AgeStatistics {
+    /// Estimated fraction (0..=1) of all rows with a value strictly before `cutoff`
+    /// (Unix epoch seconds), using the same model as the PostgreSQL planner.
+    /// Returns `None` when the statistics cannot support an estimate.
+    pub fn fraction_older_than(&self, cutoff: f64) -> Option<f64> {
+        let finite = |v: &f64| v.is_finite();
+        if !cutoff.is_finite()
+            || !(0.0..=1.0).contains(&self.null_fraction)
+            || self.most_common_values.len() != self.most_common_frequencies.len()
+            || !self.histogram_bounds.iter().all(finite)
+            || !self.most_common_values.iter().all(finite)
+            || !self
+                .most_common_frequencies
+                .iter()
+                .all(|f| f.is_finite() && *f >= 0.0)
+            || self.histogram_bounds.windows(2).any(|w| w[0] > w[1])
+        {
+            return None;
+        }
+        let mcv_total: f64 = self.most_common_frequencies.iter().sum();
+        let mcv_older: f64 = self
+            .most_common_values
+            .iter()
+            .zip(&self.most_common_frequencies)
+            .filter(|(value, _)| **value < cutoff)
+            .map(|(_, frequency)| frequency)
+            .sum();
+        let remainder = (1.0 - self.null_fraction - mcv_total).max(0.0);
+        let bounds = &self.histogram_bounds;
+        let histogram_older = if bounds.len() >= 2 {
+            let buckets = (bounds.len() - 1) as f64;
+            if cutoff <= bounds[0] {
+                0.0
+            } else if cutoff >= bounds[bounds.len() - 1] {
+                1.0
+            } else {
+                // First bucket whose upper bound is above the cutoff.
+                let i = bounds.partition_point(|b| *b <= cutoff) - 1;
+                let (low, high) = (bounds[i], bounds[i + 1]);
+                let within = if high > low {
+                    ((cutoff - low) / (high - low)).clamp(0.0, 1.0)
+                } else {
+                    0.5
+                };
+                (i as f64 + within) / buckets
+            }
+        } else if remainder <= 0.01 {
+            // Most-common values describe (almost) every non-NULL row.
+            0.0
+        } else {
+            return None;
+        };
+        Some((mcv_older + remainder * histogram_older).clamp(0.0, 1.0))
+    }
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -86,6 +162,7 @@ pub fn assess(
                         nullable: column.nullable,
                         range_indexes,
                         partial_range_indexes,
+                        age_statistics: None,
                     }
                 })
                 .collect();
@@ -253,6 +330,71 @@ mod tests {
             !result.tables[0]
                 .findings
                 .contains(&Finding::MissingPrimaryKey)
+        );
+    }
+
+    fn stats(bounds: &[f64], mcv: &[(f64, f64)], nulls: f64) -> AgeStatistics {
+        AgeStatistics {
+            null_fraction: nulls,
+            histogram_bounds: bounds.to_vec(),
+            most_common_values: mcv.iter().map(|v| v.0).collect(),
+            most_common_frequencies: mcv.iter().map(|v| v.1).collect(),
+        }
+    }
+
+    #[test]
+    fn histogram_fraction_interpolates_within_equal_population_buckets() {
+        let s = stats(&[0.0, 10.0, 20.0, 40.0, 80.0], &[], 0.0);
+        assert_eq!(s.fraction_older_than(-5.0), Some(0.0));
+        assert_eq!(s.fraction_older_than(0.0), Some(0.0));
+        assert_eq!(s.fraction_older_than(10.0), Some(0.25));
+        assert_eq!(s.fraction_older_than(30.0), Some(0.625));
+        assert_eq!(s.fraction_older_than(80.0), Some(1.0));
+        assert_eq!(s.fraction_older_than(1e9), Some(1.0));
+    }
+
+    #[test]
+    fn nulls_and_most_common_values_are_weighted() {
+        // 10% NULL (never archived), 20% on one old value, 70% in the histogram.
+        let s = stats(&[100.0, 200.0, 300.0], &[(50.0, 0.2)], 0.1);
+        let f = s.fraction_older_than(200.0).unwrap();
+        assert!((f - (0.2 + 0.7 * 0.5)).abs() < 1e-12);
+        let f = s.fraction_older_than(10.0).unwrap();
+        assert!(f.abs() < 1e-12);
+        // Only most-common values, covering every non-NULL row (typical for dates).
+        let s = stats(&[], &[(1.0, 0.5), (2.0, 0.3), (3.0, 0.2)], 0.0);
+        assert!((s.fraction_older_than(2.5).unwrap() - 0.8).abs() < 1e-12);
+    }
+
+    #[test]
+    fn insufficient_or_inconsistent_statistics_are_unknown() {
+        assert_eq!(stats(&[], &[], 0.0).fraction_older_than(1.0), None);
+        assert_eq!(
+            stats(&[], &[(1.0, 0.5)], 0.0).fraction_older_than(2.0),
+            None
+        );
+        assert_eq!(stats(&[5.0, 1.0], &[], 0.0).fraction_older_than(2.0), None);
+        assert_eq!(stats(&[1.0, 5.0], &[], 1.5).fraction_older_than(2.0), None);
+        let mut s = stats(&[1.0, 5.0], &[(1.0, 0.1)], 0.0);
+        s.most_common_frequencies.clear();
+        assert_eq!(s.fraction_older_than(2.0), None);
+        assert_eq!(
+            stats(&[1.0, 5.0], &[], 0.0).fraction_older_than(f64::NAN),
+            None
+        );
+    }
+
+    #[test]
+    fn age_statistics_are_optional_on_the_wire() {
+        let candidate: TimeCandidate = serde_json::from_str(
+            r#"{"column":"c","data_type":"date","nullable":false,"range_indexes":[],"partial_range_indexes":[]}"#,
+        )
+        .unwrap();
+        assert!(candidate.age_statistics.is_none());
+        assert!(
+            !serde_json::to_string(&candidate)
+                .unwrap()
+                .contains("age_statistics")
         );
     }
 

@@ -1,313 +1,196 @@
 # coldctl
 
-Cold data lifecycle tooling for operational databases. Analyze, archive, verify,
-and retrieve historical data while keeping storage and execution on your infrastructure.
+**Keep your database lean.**
 
-ColdCTL is designed to support multiple database engines and storage destinations.
-The current agent supports optional **PostgreSQL, MySQL and MongoDB connectors**
-and local, customer-owned S3-compatible, Azure Blob or Google Cloud Storage archives. See [destination setup](SINKS.md) for GCS credentials and qualification limits. See [cloud storage authentication](CLOUD_AUTH.md) for AWS roles, Azure managed identity, and a remote trial checklist.
+Move old rows out of Postgres into Parquet in your own bucket — verified row by
+row before anything is deleted.
 
-## Current capabilities
+Most apps only read the last few weeks of data, but every row ever written stays
+in the primary database. Tables grow, RDS and Cloud SQL storage bills climb, and
+backups, restores and vacuum get slower every month. coldctl finds the old rows,
+copies them to Parquet in storage you own, checks the copy, and only then (if
+you ask) deletes them from the source.
 
-- Discover SQL tables or MongoDB collections and assess archival candidates.
-- Define retention policies, inspect plans, and export stable rows in bounded batches.
-- Verify archives, resume interrupted jobs, back up state, and restore supported
-  values into a separate target database using the matching connector.
-- Optionally synchronize allowlisted lifecycle metadata with ColdCTL Cloud.
-  Database contents and archive files stay local; Cloud cannot execute agent commands.
+## See it work
 
-This is an active-development release candidate. Verified PostgreSQL, MySQL and MongoDB source deletion
-is opt-in. General archive querying and mutable-source snapshot consistency are not implemented. Production
-qualification remains in progress. See [distribution](#distribution).
+Docker is the only prerequisite. From a checkout of this repository:
 
-PostgreSQL verified deletion uses one `DELETE ... RETURNING` per bounded batch
-and compares the exact deleted row versions against the verified archive before
-committing. Any mismatch rolls back the entire batch; missing rows are counted
-for safe replay. A `SHARE UPDATE EXCLUSIVE` table lock protects schema and safety
-checks while allowing ordinary writes to unrelated rows. Target rows remain
-locked until commit, and the table guard can contend with VACUUM and DDL.
-The two-second lock timeout bounds lock waits. Archive integrity, source identity,
-schema, trigger and foreign-key checks still apply.
-
-MySQL verified deletion uses a READ COMMITTED InnoDB transaction, bounded
-primary-key locking reads and one bulk delete per batch. Metadata locks protect
-schema, trigger and incoming foreign-key checks while permitting unrelated DML.
-Only locked rows whose complete values match the archive are deleted; mismatches
-roll back the batch. Target-row writers and DDL can still contend. Direct TRIGGER
-and PROCESS privileges are required for safety inspection. Unrelated database
-privilege revokes are accepted; target-database or ambiguous revokes fail closed.
-
-## Get started
-
-For the Linux Docker/Compose deployment path, see [Docker installation, resource
-limits and upgrades](DOCKER.md).
-
-Once a release is published, download a Windows or Linux binary from [GitHub Releases](https://github.com/coldctl/coldctl/releases).
-See [installation and verification](#distribution). Alternatively, build from source
-with Rust and the platform's native build prerequisites:
-
-```bash
-cargo build --release --locked -p coldctl
+```sh
+scripts/demo.sh
 ```
 
-Add `target/release` to your PATH, then run:
+This starts Postgres with two years of synthetic shop orders and a local
+S3-compatible bucket (MinIO). It runs `coldctl analyze`, archives completed
+orders older than 30 days to Parquet, verifies every file, and queries the
+archive with DuckDB straight from the bucket. Nothing is deleted unless you run
+`scripts/demo.sh --delete`. The first run builds coldctl inside Docker and takes
+several minutes; later runs reuse the image. Details and cleanup:
+[examples/quickstart](examples/quickstart/README.md).
 
-```bash
-coldctl --help
+## Try it on your database (read-only)
+
+### 1. Install
+
+Linux x86_64 (glibc 2.39 or newer, e.g. Ubuntu 24.04):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/coldctl/coldctl/main/scripts/install.sh -o install.sh
+sh install.sh
+```
+
+The script checks SHA-256 checksums, installs `coldctl` to `~/.local/bin`, and
+prints the commands to install the signed PostgreSQL connector. It does not
+touch any database. Windows x64 builds are on
+[GitHub Releases](https://github.com/coldctl/coldctl/releases). On other
+platforms, use [Docker](DOCKER.md) or the quickstart image. To build from source
+(Rust 1.89), see [CONTRIBUTING.md](CONTRIBUTING.md).
+
+### 2. Connect and analyze
+
+```sh
 coldctl init
-coldctl status
+export PG_PASSWORD='...'   # a read-only role is enough
+coldctl source add postgres --name app \
+  --url 'postgres://reader@db.example.com:5432/app?sslmode=require' \
+  --password-env PG_PASSWORD
+coldctl source test app
+coldctl analyze app --older-than 90d
 ```
 
-The Windows executable is `coldctl.exe`. SQLite is bundled. Use
-`--data-dir <path>` consistently to select an isolated state directory. Supply
-credentials through environment references and start with a bounded trial on
-stable data; the [cloud documentation](https://www.coldctl.com/docs) covers workflows.
+Only the name of the password variable is saved, never the password. TLS is
+required by default. `analyze` reads catalog sizes and the planner statistics
+Postgres already keeps. It does not scan or change table rows. Output looks like
+this (numbers are illustrative):
 
-## Distribution
+```text
+Summary: rows older than 90 days (before 2025-09-09 UTC)
+  Candidate tables      2 of 4 (primary key + date/timestamp column)
+  Candidate size        50.0 GiB     measured (table + TOAST + indexes)
+  Older than cutoff     31.0 GiB     estimate, from planner statistics; unknown for 1 table
+  Cost of old data      $3.56/month  estimate, at $0.115 per GB-month, assumed; set --storage-price
 
-The base agent and PostgreSQL, MySQL and MongoDB connectors ship separately.
-Supported package targets are Windows x64 and Linux x64 (Ubuntu 24.04 baseline;
-older glibc distributions are not yet qualified).
+Top candidates (size measured; older share, data and cost are estimates)
+  TABLE                 COLUMN            SIZE    OLDER  OLD DATA      COST
+  public.events         created_at    40.0 GiB     ~78%  ~31.0 GiB     ~$3.56/mo
+  public.order_history  created_at    10.0 GiB  unknown  unknown       no planner statistics
 
-Before installing a release, follow its release notes to verify the GitHub
-attestation and SHA-256 checksum. Extract the base agent into a version-specific
-directory, add it to PATH, then run `coldctl --version`, `coldctl init` and
-`coldctl status`. Bootstrap connector trust using the exact root fingerprint in
-the release notes, then install only the database connectors you need.
-Prereleases use their own signed offline `connector-registry.zip` and an isolated
-`--data-dir`; follow that release's offline installation command.
+Next step: preview an archive of public.events by created_at (no table rows are read or written):
+  coldctl destination add local --name archive --path ./coldctl-archive
+  coldctl policy create --name events-archive --source app --destination archive --schema public --table events --time-column created_at --older-than-days 90
+  coldctl archive plan events-archive
+```
 
-For maintainers, run **distribution check (no publication)** from GitHub Actions
-after pushing the changes. It runs the reusable CI checks and builds the base
-agent and all three separate connectors on Windows and Linux. Download the
-`qualification-<commit>-<target>` artifacts from the workflow run within 14 days.
-These are unsigned qualification packages; they are not a published release or
-an installable signed connector registry.
+When statistics are missing, it says "unknown" instead of guessing. Pass
+`--storage-price` with your own per-GB-month price, or `--output json` for
+scripts. Managed Postgres with a private CA: see `--tls-ca-env` in
+[CONNECTORS.md](CONNECTORS.md).
 
-The release workflow handles version tags matching `Cargo.toml` (`v<version>`).
-Before the first release, configure the `release` GitHub environment with the
-`COLDCTL_TUF_ONLINE_KEY` secret corresponding to the existing `release/root.json`,
-and review environment approval rules and repository Actions permissions.
-Keep offline root keys private and preserve the existing trust root.
-Run qualification first, then create the chosen release tag when ready to publish.
+## Archive, verify, then delete (opt-in)
 
-Packages always include the executable, license, README, lockfile, `INSTALL.txt`
-and `BUILD-INFO.json`. Operator guides temporarily maintained outside this
-repository are optional; the build inventory lists which guides are included or
-omitted. Packaging never reads the external documentation directory. Current
-operator instructions are available in the [online documentation](https://www.coldctl.com/docs).
-Stop workers and back up state before upgrading; rollback requires a matching
-state backup rather than running an older binary against upgraded state.
+```sh
+# Where archives go: a local directory, or your own S3, Azure Blob or GCS bucket
+coldctl destination add local --name archive --path ./coldctl-archive
+coldctl destination test archive
 
-## Documentation
+# What to archive: events older than 90 days
+coldctl policy create --name old-events --source app --destination archive \
+  --schema public --table events --time-column created_at --older-than-days 90
 
-For trusted Archive Gateway discovery, set both `COLDCTL_ARCHIVE_BINDING` and
-`COLDCTL_ARCHIVE_SIGNING_SEED` in the archiving worker's environment. The seed is
-a standard-base64 32-byte Ed25519 secret; enroll its public key and a unique
-storage-namespace binding with the Gateway administrator. Newly completed
-manifests include a signature over their contents and export-start time. Keep
-the same signing configuration during job recovery. With neither variable set,
-legacy unsigned manifests remain unchanged; partial or invalid configuration
-fails manifest publication. Signed manifests are limited to 8 MiB. See the
-Gateway README for enrollment, key rotation, OIDC and grant configuration.
+coldctl archive plan old-events      # dry run: validates and estimates, reads no table rows
+coldctl archive run old-events --source-stability immutable-rows
+coldctl archive verify <job-id>      # re-reads every file and checks it against the manifest
 
-- [Local and customer-owned S3 destinations](SINKS.md)
-- [Long-running archival scheduler](SCHEDULER.md)
-- [Verified source deletion](DELETION.md)
-- [GitHub downloads, connector signing and release procedure](#distribution)
-- [Cloud documentation and command reference](https://www.coldctl.com/docs)
+# Optional, and only after verify passes
+coldctl archive delete <job-id> --confirm-delete --confirm-original-source
+```
 
-The agent is a Cargo workspace: `coldctl` is the CLI, `coldctl-core` owns local
-archive operations, and `coldctl-cloud` implements optional metadata sync.
+`archive run` never deletes. `--source-stability immutable-rows` is your
+statement that the selected rows no longer change. Add
+`--equals-column status --equals-value completed` to a policy to archive only
+finished rows. `archive delete` deletes in small batches and compares each
+deleted row with the archive; any mismatch rolls back the batch. Deleting rows
+frees space for reuse inside the database; returning it to the disk needs
+`pg_repack`, `VACUUM FULL` or a storage resize. How locking works:
+[DELETION.md](DELETION.md).
+
+The archive is plain Parquet plus a manifest, one directory per job. Query it
+with any Parquet tool, for example DuckDB:
+
+```sql
+SELECT count(*) FROM read_parquet('coldctl-archive/<job-id>/*.parquet');
+```
+
+Numeric, date and timestamp values are stored as exact text, so cast them in
+queries (`CAST(total AS DECIMAL(14,2))`). `coldctl archive restore` loads an
+archive back into a new table in the same database engine.
+
+## Why coldctl
+
+- **Verified before deleted.** Every row is compared with the archive before the
+  delete commits. Mismatches roll back. Deletion is opt-in and off by default.
+- **Your bucket, open Parquet.** Archives go to storage you own. Query them with
+  DuckDB or anything else that reads Parquet. No lock-in, and your data never
+  leaves your infrastructure.
+- **Start read-only.** `coldctl analyze` shows what you could reclaim without
+  touching data.
+
+How it compares with what teams usually do:
+
+- **Partitioning and `DROP PARTITION`.** Fast and cheap when the table was
+  partitioned by time from the start. Retrofitting it to a large live table is a
+  project, and dropped data is gone unless you export it first. coldctl works on
+  ordinary tables with a primary key and a timestamp column.
+- **`pt-archiver` and cron scripts.** Familiar and free. You build and maintain
+  the export format, the check that the copy is complete, resume after failure,
+  and the audit trail yourself. coldctl does those as part of each job.
+- **MongoDB Atlas Online Archive.** Built into Atlas and easy to turn on. It is
+  specific to Atlas, and the data stays in Atlas-managed storage. coldctl writes
+  open Parquet to your own bucket and also covers PostgreSQL and MySQL.
+
+## What works today
+
+- **Databases:** PostgreSQL; MySQL 8.4 (InnoDB); MongoDB 8.0 replica sets (raw
+  BSON archives). Each engine is a separate signed connector. See
+  [CONNECTORS.md](CONNECTORS.md).
+- **Destinations:** local directory, Amazon S3 and S3-compatible storage, Azure
+  Blob Storage, Google Cloud Storage. See [SINKS.md](SINKS.md).
+- **Operations:** resumable batched jobs, offline verification, restore to a new
+  table, parent-child table groups, a long-running scheduler
+  ([SCHEDULER.md](SCHEDULER.md)), and local state backups.
+- **Platforms:** prebuilt binaries for Linux x86_64 (glibc 2.39+) and Windows x64.
+  Docker on Linux x86_64 ([DOCKER.md](DOCKER.md)).
+
+Limits worth knowing:
+
+- Archiving tables that are still being updated is in acceptance testing. Today,
+  archive rows that no longer change, such as events, logs and completed orders.
+- Deletion is opt-in and off by default.
+- There is no prebuilt macOS or ARM binary. Use the Docker quickstart to evaluate
+  on those machines.
+- SQL Server, Oracle, a built-in SQL/BI endpoint for archives, and retention or
+  legal-hold rules are not supported.
+
+## Learn more
+
+- [Quickstart](examples/quickstart/README.md): the one-command demo
+- [Connectors and integrations](CONNECTORS.md): PostgreSQL TLS/CA setup, MySQL, MongoDB
+- [Verified source deletion](DELETION.md): locking, foreign keys, table groups
+- [Destinations](SINKS.md): S3, Azure Blob, GCS and local storage
+- [Scheduler](SCHEDULER.md): recurring archive and deletion
+- [Shadow validation](SHADOW_VALIDATION.md): read-only source/archive comparisons
+- [Docker deployment](DOCKER.md)
+- [Online documentation](https://www.coldctl.com/docs)
+
+**Archive Gateway.** A separate, self-hosted web UI that searches your Parquet
+archives with DuckDB, without loading them back into the database. It is
+developed as a separate project.
+
+## Contributing
+
+Issues and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) to
+build and test, and [RELEASING.md](RELEASING.md) for packaging, signing and the
+release procedure.
 
 ## License
 
 [Apache-2.0](LICENSE)
-
-### Optional PostgreSQL connector
-
-For a managed PostgreSQL service with a private CA, load its PEM certificate
-contents into an environment variable and reference it when adding the source:
-
-```powershell
-$env:COLDCTL_POSTGRES_CA = Get-Content 'C:\certificates\provider-ca.pem' -Raw
-coldctl source add postgres --name managed-pg --url 'postgres://reader@db.example.com:5432/app?sslmode=require' --password-env PG_PASSWORD --tls-ca-env COLDCTL_POSTGRES_CA
-coldctl source test managed-pg
-```
-
-Only the environment variable name is saved. Supply the same variable to the
-worker on each restart. The variable contains PEM text, not a filename. Bundles
-may contain multiple certificates, up to 64 KiB. A configured bundle supplies
-the source's trusted roots without modifying the operating system's trust store;
-without a bundle, system roots remain the default. Hostname and certificate
-verification stay enabled. Custom CAs cannot be combined with `sslmode=disable`.
-Both password-free `--url` and full credential `--url-env` sources support this.
-
-Use an updated agent and PostgreSQL connector together. The connector advertises
-`postgres-ca-v1` and requires host support for `safe-diagnostics-v1`; an older
-connector is rejected when custom CA configuration would otherwise be ignored.
-Existing source configurations without CA references remain compatible.
-TLS trust failures, malformed CA bundles, database connectivity failures and
-unsupported PostgreSQL equality-filter types have distinct, sanitized errors.
-Policy `--equals-column` still supports text/varchar/char only; this change
-improves its error message rather than adding numeric equality filtering.
-
-Database commands now require the separate `coldctl-connector-postgres` executable.
-For development, run `cargo build --workspace`, set
-`COLDCTL_ALLOW_UNVERIFIED_CONNECTOR=1`, then set `COLDCTL_POSTGRES_CONNECTOR` to its
-absolute path. This escape hatch exists only in debug builds; release builds refuse
-unverified connector executables and accept only signed, installed packages. Existing source/password environment references
-continue to work. See [connector setup](RELEASING.md) for PowerShell
-commands, compatibility, packaging and tests. For signed packages and offline bundles,
-see [managed connector installation](RELEASING.md).
-
-### MySQL connector
-
-MySQL 8.4/InnoDB support is available as the separate `coldctl-connector-mysql`
-executable. It supports discovery, analysis, bounded export/resume, unsigned keys,
-and transactional restore into a separate MySQL database. Run `coldctl init` to
-upgrade existing state before adding MySQL sources. See [setup, supported types,
-privileges and verification](RELEASING.md). PostgreSQL remains compatible.
-
-MySQL `source discover <source>` reports visible foreign keys, ordered child/parent
-column mappings, and `ON DELETE` / `ON UPDATE` actions in table and JSON output.
-Archive plans warn about incoming references. Discovery is advisory: privileges
-can hide relationships, and undeclared application relationships are not detected.
-
-MySQL single-job deletion conservatively blocks every incoming foreign key, including
-`CASCADE`, `SET NULL`, self references and empty child tables. It does not assume
-children were archived by another job. Every deletion batch checks authoritative
-InnoDB metadata while holding a write-compatible metadata lock on the parent;
-unreadable metadata fails closed and requires appropriate PROCESS privileges.
-Foreign key checks must remain enabled. Archive-only remains available, but
-explicit coordinated deletion is described below. Relationship
-discovery applies to MySQL and PostgreSQL; rebuild the CLI and matching connector
-together when upgrading from a development build.
-
-#### Coordinated MySQL and PostgreSQL policies
-
-Create one retention policy per table, including every incoming child table.
-By default each policy selects its own rows. Add `--select-children` to select
-descendants through archived parent FK values instead. Confirm that all selected
-tables remain quiescent during export.
-
-```sh
-coldctl archive group-run --policies orders items item_details --confirm-quiescent-source
-coldctl archive group-run --policies orders items item_details --select-children --confirm-quiescent-source
-coldctl archive group-delete --jobs ORDERS_JOB ITEMS_JOB DETAILS_JOB --confirm-delete --confirm-original-source
-```
-
-`group-run` archives and verifies every member without deleting anything.
-`group-delete` re-verifies all archives before any deletion, orders descendants
-before parents, and uses durable per-job deletion journals. Parent batches lock
-their keys and check all incoming FK mappings against authoritative InnoDB
-metadata. Any remaining reference blocks deletion: CASCADE and SET NULL must
-never remove or alter unarchived children. Ordinary `archive delete` retains its
-blanket incoming-FK refusal.
-
-Groups support 2 to 32 distinct MySQL or PostgreSQL tables on one source. Cycles, self references,
-missing visible child tables and incomplete/imported jobs are rejected. Hidden
-metadata or unreadable child tables fail closed in the connector. Foreign key
-enforcement must remain enabled for concurrent application writers.
-
-This is resumable child-first work, not an atomic cross-table transaction: a
-failure can leave already verified child rows deleted while parents remain.
-Retry `group-delete` with the same job IDs after resolving the cause. If export
-was interrupted, use `jobs list`, resume incomplete jobs and archive any remaining
-policies individually before supplying all completed IDs. Archive immutability and
-the existing original-source, trigger, schema and protection checks still apply.
-
-With `--select-children`, roots use their normal retention/equality rules. Each
-descendant instead selects the union of rows matching any archived in-group parent
-FK tuple, regardless of the child's age or equality filter. New children of old
-parents are included; old children of unselected parents are excluded. Multiple
-FK matches do not duplicate a child row, composite FK order is preserved, and an
-empty parent archive selects no children. Tables/policies remain explicit; child
-policies currently still require a valid time column, although that filter is ignored.
-
-Parents are archived and verified first. Their exact referenced values are streamed
-in bounded batches into indexed, connection-local MySQL temporary tables; the source
-account needs `CREATE TEMPORARY TABLES` as well as its normal read privileges.
-No persistent source tables are created by selection. Temporary storage scales with
-the referenced parent values, with up to 64 incoming selection FKs per child.
-The saved child plan binds parent job IDs, manifest hashes, row counts and FK mappings.
-Resume and shadow validation rebuild the selection from those verified archives;
-keep parent jobs and archives available. Group deletion requires those exact parent
-jobs and re-verifies all archives before deleting any rows. New children arriving
-after the child archive still block parent deletion. This is not a live snapshot
-or CDC mechanism; quiescence remains required through export/resume.
-
-PostgreSQL supports the same group commands, automatic child selection, recurring
-cycles and Gateway shadow gate. It uses typed, indexed temporary tables and needs
-TEMP privilege on the database. Foreign-key columns must have identical built-in
-types, modifiers and collations, with built-in equality. Groups still require a
-single integer primary key on each member, ordinary non-partitioned tables and
-source quiescence. Cycles, inheritance, RLS and user-triggered deletion are rejected.
-
-PostgreSQL parent deletion uses READ COMMITTED, locks the selected parent rows
-FOR UPDATE, and checks every incoming FK under metadata guards before DELETE.
-It requires origin replication mode and enabled referential-integrity triggers.
-Remaining children block both CASCADE and SET NULL; ordinary single-table deletion
-continues to reject all incoming FKs. These locks permit ordinary writes to other
-rows but can delay writers to selected parent keys and conflicting DDL/maintenance.
-
-#### Recurring parent-child archival
-
-Run `coldctl init` to upgrade local state, then create a group schedule:
-
-```sh
-coldctl agent scheduler group create --policies orders items item_details --every-seconds 3600 --confirm-quiescent-source --confirm-original-source --delete-after-archive
-coldctl agent scheduler run
-coldctl agent scheduler group list
-coldctl agent scheduler group show GROUP_ID
-coldctl agent scheduler group retry GROUP_ID --confirm-original-source
-coldctl agent scheduler group stop GROUP_ID
-```
-
-Automatic child selection is always enabled for recurring groups. Each cycle
-freezes the root retention cutoff, archives parents before descendants, verifies
-all member archives, then deletes child-first in bounded batches. Every deletion
-slice re-verifies the full group. The next cycle starts only after every member's
-deletion journal completes, followed by the configured delay (60 seconds minimum).
-It rescans eligible roots, including backdated arrivals with smaller primary keys.
-Local, S3, Azure Blob and GCS destinations use the existing archive paths.
-
-The foreground worker must remain running; use a service manager for unattended
-operation. Queue entries, archive job IDs, phase and deletion progress survive
-worker restarts. Transient errors use the existing retry backoff; terminal errors
-hold the whole group. Retry continues the same cycle. Stop prevents further cycles
-and requests cancellation at a safe boundary; an in-flight batch may finish.
-Policies are reserved while a group is active or failed. Configuration changes
-hold the schedule; restore its original configuration before retrying.
-
-All member tables must remain quiescent through each complete cycle and its
-retries. This does not acquire a database-wide snapshot or coordinate application
-writers. A late unarchived child blocks its parent; previously verified children
-may already have been deleted. Keep every parent archive needed by descendants.
-Existing source-protection checks still apply. To enable automatic Gateway shadow
-validation, set `require_gateway_shadow: true` and an `automatic_shadow` entry for
-**every member policy** in the source protection configuration. Each entry names
-its Gateway dataset and read/refresh credential environment variables; see
-[shadow configuration](SHADOW_VALIDATION.md). Partial group coverage blocks deletion.
-
-Before deleting any member, the scheduler validates the whole group against the
-source and Gateway, including newer children selected from archived parent keys.
-A mismatch or Gateway failure holds the group before source deletion. Retry keeps
-the same jobs. Once a member has begun verified deletion, its manifest-bound receipt
-supports further slices and recovery without comparing already deleted source rows.
-Unstarted members require current passing reports. Cached valid evidence can be
-reused; this is not a requirement for continuous Gateway availability after approval.
-Quiescence and immutable archives remain required. Full archive verification still
-runs before every deletion slice; large groups and archives need performance testing.
-
-
-### MongoDB connector
-
-MongoDB 8.0 replica-set support is available as the separate
-`coldctl-connector-mongodb` executable, with raw BSON archives and transactional
-restore. See [MongoDB setup, limits and qualification](RELEASING.md).
-
-Operational monitoring: see [metrics, durable failures and alert hooks](MONITORING.md).
-`agent sync --watch` enables opt-in background metadata uploads. See [Background Cloud sync](BACKGROUND_SYNC.md) for service setup, retries, limits and status.
-
-Production protection: see [PRODUCTION_PROTECTION.md](PRODUCTION_PROTECTION.md) for source-scoped operating windows, monitored lag/load admission and adaptive delays. Read-only source/archive/gateway comparisons are documented in [SHADOW_VALIDATION.md](SHADOW_VALIDATION.md).
