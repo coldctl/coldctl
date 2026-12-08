@@ -18,7 +18,7 @@ Postgres rows are **not deleted** unless you ask for it with `--delete`.
 
 - Docker with Compose v2 (`docker compose version`). Docker Desktop works on
   macOS, Windows (WSL 2) and Linux.
-- About 5 GB of free disk for the Rust build cache and images.
+- About 1 GB of free disk for the images (about 5 GB more with `--from-source`).
 
 ## Run it
 
@@ -34,9 +34,25 @@ or from this directory:
 ./demo.sh
 ```
 
-The first run compiles coldctl from this checkout inside Docker. On a recent
-laptop that took about 6 minutes in total; later runs reuse the image and finish
-in about 30 seconds. Every run starts from a fresh database and an empty bucket.
+The demo runs the coldctl release that matches this checkout's version. It
+pulls the published `ghcr.io/coldctl/coldctl-quickstart` image, or, if that is
+not available, builds it locally from the release's signed assets: the agent
+archive is checked against the release checksums and the PostgreSQL connector is
+installed through the signed registry, as in a real install. Nothing is
+compiled. On a laptop the whole demo, deletion included, took under a minute
+with the image in place; building the image adds about two minutes once.
+
+To try this checkout's unreleased code instead, compile it into the image:
+
+```sh
+./demo.sh --from-source
+```
+
+That takes several minutes the first time (about 7 on a laptop). If the
+checkout's version has not been released yet, the demo builds from source
+automatically.
+
+Every run starts from a fresh database and an empty bucket.
 
 The bucket is the [moto](https://github.com/getmoto/moto) S3 emulator, pinned to
 the same image coldctl's CI tests against. It keeps objects in memory, so the
@@ -136,10 +152,11 @@ The demo database now:
   rows. To return it to the operating system the demo runs plain Postgres
   `VACUUM FULL`, which locks the table. On a production database, use `pg_repack`
   or a maintenance window.
-- **Development connector.** The quickstart image builds the Postgres connector
-  from this checkout and enables coldctl's development connector path. Release
-  builds only run signed connector packages. Use this image for evaluation, not
-  for production.
+- **Not a deployment image.** The quickstart image bundles DuckDB and sleeps
+  until the demo calls it. For production, see [DOCKER.md](../../DOCKER.md). With
+  `--from-source`, the image also enables coldctl's development connector path to
+  run a connector built from this checkout; release builds only run signed
+  connector packages.
 
 ## Look around
 
@@ -173,8 +190,8 @@ SELECT count(*) FROM read_parquet('s3://coldctl-archive/quickstart/*/*.parquet')
 ```
 
 This removes the demo containers and their volumes (database, bucket and coldctl
-state). The built image stays so the next run is fast; remove it with
-`docker image rm coldctl-quickstart:local`.
+state). The image stays so the next run is fast; list and remove it with
+`docker image ls '*coldctl-quickstart*'` and `docker image rm`.
 
 ## Next: point it at your own database
 
@@ -185,7 +202,7 @@ against any Postgres your machine can reach:
 ```sh
 export PG_PASSWORD='...'      # a read-only role is enough for analyze
 docker volume create coldctl-trial
-run() { docker run --rm -e PG_PASSWORD -v coldctl-trial:/var/lib/coldctl coldctl-quickstart:local coldctl "$@"; }
+run() { docker run --rm -e PG_PASSWORD -v coldctl-trial:/var/lib/coldctl ghcr.io/coldctl/coldctl-quickstart:latest coldctl "$@"; }
 
 run init
 run source add postgres --name mydb \
@@ -210,5 +227,6 @@ default; `coldctl archive delete` removes only rows that match the verified arch
 | --- | --- |
 | `compose.yaml` | Postgres, the S3 emulator, bucket creation and the coldctl container |
 | `seed.sql` | Synthetic `shop` schema: customers, orders and events over two years |
-| `Dockerfile` | Quickstart image: coldctl, the Postgres connector and the DuckDB CLI |
-| `demo.sh` | The numbered walkthrough; `--delete` and `down` options |
+| `Dockerfile` | Quickstart image from a published release: coldctl, the signed Postgres connector and the DuckDB CLI |
+| `Dockerfile.source` | The same image compiled from this checkout (`--from-source`) |
+| `demo.sh` | The numbered walkthrough; `--delete`, `--from-source` and `down` options |

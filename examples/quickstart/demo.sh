@@ -2,10 +2,11 @@
 # coldctl quickstart: archive two years of old orders from Postgres to Parquet in
 # a local S3-compatible bucket, verify them, and query them with DuckDB.
 #
-#   ./demo.sh            run the demo; Postgres rows are never deleted
-#   ./demo.sh --delete   same, then delete the archived rows after a
-#                        row-by-row check against the archive (opt-in)
-#   ./demo.sh down       remove the demo containers and volumes
+#   ./demo.sh                run the demo; Postgres rows are never deleted
+#   ./demo.sh --delete       same, then delete the archived rows after a
+#                            row-by-row check against the archive (opt-in)
+#   ./demo.sh --from-source  run this checkout's code instead of the release
+#   ./demo.sh down           remove the demo containers and volumes
 #
 # Requires Docker with Compose v2. Each run starts from a fresh database.
 set -euo pipefail
@@ -16,26 +17,30 @@ BUCKET=coldctl-archive
 PREFIX=quickstart
 
 usage() {
-    sed -n '2,9p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+    sed -n '2,10p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
 }
 
 DELETE=0
-case "${1:-}" in
-    "" | run) ;;
-    --delete) DELETE=1 ;;
-    down | clean)
-        "${COMPOSE[@]}" down --volumes --remove-orphans
-        exit 0
-        ;;
-    -h | --help)
-        usage
-        exit 0
-        ;;
-    *)
-        usage >&2
-        exit 2
-        ;;
-esac
+FROM_SOURCE=0
+for arg in "$@"; do
+    case "$arg" in
+        run) ;;
+        --delete) DELETE=1 ;;
+        --from-source) FROM_SOURCE=1 ;;
+        down | clean)
+            "${COMPOSE[@]}" down --volumes --remove-orphans
+            exit 0
+            ;;
+        -h | --help)
+            usage
+            exit 0
+            ;;
+        *)
+            usage >&2
+            exit 2
+            ;;
+    esac
+done
 
 if [ -t 1 ]; then
     BOLD=$'\033[1m' DIM=$'\033[2m' GREEN=$'\033[32m' RESET=$'\033[0m'
@@ -103,18 +108,55 @@ table_sizes() {
 }
 
 command -v docker >/dev/null 2>&1 || die "Docker is required: https://docs.docker.com/get-docker/"
+command -v curl >/dev/null 2>&1 || die "curl is required."
 docker compose version >/dev/null 2>&1 || die "Docker Compose v2 is required ('docker compose')."
 docker info >/dev/null 2>&1 || die "Docker is installed but not running."
 
 printf '%scoldctl quickstart%s\n' "$BOLD" "$RESET"
 printf 'Keep your database lean: move old rows out of Postgres into Parquet in your own bucket.\n'
 
+REPO_ROOT="$(cd "$HERE/../.." && pwd)"
+VERSION="$(sed -n 's/^version = "\([^"]*\)"$/\1/p' "$REPO_ROOT/Cargo.toml" | head -n 1)"
+[ -n "$VERSION" ] || die "could not read the coldctl version from Cargo.toml"
+
+build_from_source() {
+    QUICKSTART_IMAGE=coldctl-quickstart:source
+    printf 'Building coldctl %s from this checkout. The first build takes several minutes;\n' "$VERSION"
+    printf 'later runs reuse the image.\n'
+    docker build --quiet --platform linux/amd64 -f "$HERE/Dockerfile.source" \
+        -t "$QUICKSTART_IMAGE" "$REPO_ROOT" >/dev/null
+}
+
+# Prefer the published image, then a local build from the release's signed
+# assets (no compiling), then a source build for unreleased versions.
+choose_image() {
+    if [ "$FROM_SOURCE" = 1 ]; then
+        build_from_source
+        return
+    fi
+    QUICKSTART_IMAGE="${QUICKSTART_IMAGE:-ghcr.io/coldctl/coldctl-quickstart:$VERSION}"
+    if docker image inspect "$QUICKSTART_IMAGE" >/dev/null 2>&1; then
+        return
+    fi
+    printf 'Getting the coldctl %s quickstart image...\n' "$VERSION"
+    if docker pull --quiet --platform linux/amd64 "$QUICKSTART_IMAGE" >/dev/null 2>&1; then
+        return
+    fi
+    if curl -fsSIL -o /dev/null "https://github.com/coldctl/coldctl/releases/download/v$VERSION/SHA256SUMS" 2>/dev/null; then
+        printf 'Building it from the signed v%s release assets (about two minutes, no compiling)...\n' "$VERSION"
+        docker build --quiet --platform linux/amd64 --build-arg "COLDCTL_VERSION=$VERSION" \
+            -t "$QUICKSTART_IMAGE" "$HERE" >/dev/null
+        return
+    fi
+    printf 'coldctl %s is not released yet.\n' "$VERSION"
+    build_from_source
+}
+
 printf '\n%sStarting Postgres (2 years of synthetic orders), a local S3 bucket and coldctl...%s\n' "$BOLD" "$RESET"
-if ! docker image inspect coldctl-quickstart:local >/dev/null 2>&1; then
-    printf 'First run: building coldctl from source. This takes several minutes once; later runs reuse the image.\n'
-fi
+choose_image
+export QUICKSTART_IMAGE
 "${COMPOSE[@]}" down --volumes --remove-orphans >/dev/null 2>&1 || true
-"${COMPOSE[@]}" up --detach --build --quiet-pull coldctl
+"${COMPOSE[@]}" up --detach --quiet-pull coldctl
 
 printf '\nThe demo database right now:\n'
 table_sizes

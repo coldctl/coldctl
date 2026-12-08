@@ -52,6 +52,16 @@ class ReleaseTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     release.extract_bundle(root / 'bad.zip', root / 'out')
 
+    def test_pinned_root_fingerprints_match_the_committed_root(self):
+        import hashlib, re
+        root = release.ROOT
+        expected = hashlib.sha256((root / 'release' / 'root.json').read_bytes()).hexdigest()
+        install = re.search(r'^ROOT_SHA256="([0-9a-f]{64})"', (root / 'scripts' / 'install.sh').read_text(), re.M)
+        self.assertEqual(install.group(1), expected, 'scripts/install.sh ROOT_SHA256')
+        dockerfile = (root / 'examples' / 'quickstart' / 'Dockerfile').read_text()
+        pins = re.findall(r'^ARG ROOT_SHA256=([0-9a-f]{64})$', dockerfile, re.M)
+        self.assertTrue(pins and all(pin == expected for pin in pins), 'examples/quickstart/Dockerfile ROOT_SHA256')
+
     def test_version_tag_must_match_workspace(self):
         with patch.object(release, 'tomllib') as toml:
             toml.loads.return_value = {'workspace': {'package': {'version': '1.2.3'}}}

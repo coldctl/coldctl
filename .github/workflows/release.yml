@@ -119,3 +119,50 @@ jobs:
           subject-path: target/release-assets/SHA256SUMS
       - name: Publish only after every asset is uploaded
         run: python scripts/release.py publish --tag "$RELEASE_TAG" --out target/release-assets --notes target/release-notes.md
+  # Publish the quickstart demo image built from the assets just released, so
+  # scripts/demo.sh can pull it instead of building. Not a deployment image.
+  quickstart-image:
+    needs: publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    env:
+      RELEASE_TAG: ${{ github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Build from the published release assets
+        run: |
+          version="${RELEASE_TAG#v}"
+          root_sha256=$(sha256sum release/root.json | cut -d' ' -f1)
+          docker build --platform linux/amd64 \
+            --build-arg "COLDCTL_VERSION=$version" --build-arg "ROOT_SHA256=$root_sha256" \
+            -t quickstart:test examples/quickstart
+          docker run --rm quickstart:test coldctl --version | grep -F "coldctl $version"
+          docker run --rm quickstart:test coldctl connector doctor
+      - name: Push to GHCR
+        id: push
+        run: |
+          version="${RELEASE_TAG#v}"
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          image=ghcr.io/coldctl/coldctl-quickstart
+          docker tag quickstart:test "$image:$version"
+          docker push "$image:$version"
+          case "$version" in
+            *-*) ;;
+            *) docker tag quickstart:test "$image:latest"; docker push "$image:latest" ;;
+          esac
+          digest=$(docker inspect --format '{{index .RepoDigests 0}}' "$image:$version" | cut -d@ -f2)
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          echo "$image@$digest" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/attest-build-provenance@43d14bc2b83dec42d39ecae14e916627a18bb661 # v3
+        with:
+          subject-name: ghcr.io/coldctl/coldctl-quickstart
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true

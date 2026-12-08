@@ -100,6 +100,19 @@ For each release:
    publishes. It refuses to overwrite an existing release, and stable versions
    must increase.
 
+After `publish`, the `quickstart-image` job builds `examples/quickstart/Dockerfile`
+from the assets just released (agent archive checked against `SHA256SUMS`,
+PostgreSQL connector installed through the signed registry), smoke-tests it, and
+pushes `ghcr.io/coldctl/coldctl-quickstart:<version>` (and `:latest` for stable
+releases) with a build-provenance attestation. `scripts/demo.sh` pulls that tag.
+The first time the package is created, set its visibility to public in the
+GitHub package settings, or anonymous pulls fail and the demo falls back to a
+local build.
+
+The root fingerprint is pinned in `scripts/install.sh` and
+`examples/quickstart/Dockerfile`; `scripts/test_release.py` checks both against
+`release/root.json`.
+
 Tags containing `-` are prereleases. Prereleases use their own signed offline
 `connector-registry.zip` and an isolated `--data-dir`; the release notes give
 that release's offline installation command. The
