@@ -1,6 +1,8 @@
 pub mod azure;
 pub mod gcs;
 pub mod local;
+#[cfg(test)]
+pub(crate) mod memory;
 mod object;
 pub mod s3;
 mod storage;
@@ -29,15 +31,28 @@ pub struct AccessCheck {
 }
 
 /// Shared sink contract: relative keys, create-only publication and verified reads.
+///
+/// Object version identity (R10b): when the provider reports a reliable version
+/// (S3 version ID, Azure blob version, GCS generation), the receipt records it and
+/// every later read fetches exactly that version, never whatever currently sits at
+/// the key. Without a version, reads fall back to the key and callers fall back to
+/// full content verification.
 pub trait ArchiveDestination {
     fn exists(&self, key: &str) -> Result<bool, Error>;
-    /// Return a seekable file containing exactly the checksum-verified object.
+    /// Return a seekable file containing exactly the checksum-verified object,
+    /// read from its recorded version when it has one.
     /// Remote implementations use a bounded, automatically deleted temporary file.
     fn read_verified(&self, object: &StoredObject) -> Result<std::fs::File, Error>;
     fn test_access(&self) -> Result<AccessCheck, Error>;
-    /// Create without overwrite, read-back verify, then return the content receipt.
+    /// Create without overwrite, read-back verify, then return the content receipt,
+    /// including the provider's version identity when it reports one.
     fn put_file(&self, key: &str, source: &std::path::Path) -> Result<StoredObject, Error>;
-    fn verify(&self, object: &StoredObject) -> Result<(), Error>;
+    /// Verify size and checksum; return the version that was read, if any.
+    fn verify(&self, object: &StoredObject) -> Result<Option<String>, Error>;
+    /// Cheaply confirm that the receipt's exact recorded version still exists with
+    /// the recorded size, without downloading it. `Ok(false)` means the receipt has
+    /// no version identity, so the caller must fall back to full verification.
+    fn confirm_version(&self, object: &StoredObject) -> Result<bool, Error>;
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -45,6 +60,16 @@ pub struct StoredObject {
     pub key: String,
     pub bytes: u64,
     pub sha256: String,
+    /// Provider version identity of the exact object written. Absent for local
+    /// storage and for remote stores without versioning.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+}
+
+/// Provider version strings that do not identify one immutable object version.
+/// S3 reports `null` for objects written while versioning is suspended.
+pub(crate) fn reliable_version(version: Option<String>) -> Option<String> {
+    version.filter(|v| !v.is_empty() && v != "null" && v.len() <= 1024)
 }
 
 pub fn validate_name(name: &str) -> Result<(), Error> {

@@ -167,6 +167,8 @@ jobs:
             if docker compose -f scripts/compose.s3.yml exec -T s3 python -c "import boto3; boto3.client('s3',endpoint_url='http://localhost:5000',region_name='us-east-1',aws_access_key_id='coldctl_fixture',aws_secret_access_key='coldctl_fixture_only').create_bucket(Bucket='coldctl-test')"; then break; fi
             sleep 1
           done
+          # A second, versioned bucket qualifies version-bound evidence (R10b).
+          docker compose -f scripts/compose.s3.yml exec -T s3 python -c "import boto3; s3=boto3.client('s3',endpoint_url='http://localhost:5000',region_name='us-east-1',aws_access_key_id='coldctl_fixture',aws_secret_access_key='coldctl_fixture_only'); s3.create_bucket(Bucket='coldctl-versioned'); s3.put_bucket_versioning(Bucket='coldctl-versioned',VersioningConfiguration={'Status':'Enabled'})"
       - run: cargo test --locked -p coldctl-core --lib s3_ -- --ignored
       - if: always()
         run: docker compose -f scripts/compose.s3.yml down

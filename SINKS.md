@@ -133,8 +133,24 @@ completed manifests from both S3 and Azure; see its README and remote TOML examp
   row limits normally produce much smaller batches. No entire-archive local copy
   is required. Source reads remain sequential.
 - Verification and resume read committed objects in full. Budget storage requests,
-  transfer cost and local read-back space; short scheduler slices can repeatedly
-  rescan a large archive. Large-archive throughput and slice sizing require qualification.
+  transfer cost and local read-back space. Large-archive throughput and slice sizing
+  require qualification.
+- **Version identity (R10b).** When the destination reports a version for each
+  write (S3 or S3-compatible versioning enabled, Azure blob versioning enabled, and
+  always for GCS generations), the receipt records it in the journal and manifest.
+  Verification, restore, deletion and Gateway reads then fetch exactly that
+  recorded version, so a later overwrite at the same key is never served or
+  relied upon. A version that no longer exists is an error, not a fallback.
+- **Incremental deletion evidence.** Each `archive delete` run normally re-reads
+  the whole archive before touching the source. When an earlier full `verify`
+  passed and every object carries a version, the run instead confirms each
+  recorded version still exists with its recorded size (a HEAD request per
+  object) and rebuilds the manifest from the local journal; batches are still read
+  by version and checksum as rows are compared. Local destinations, unversioned
+  buckets, S3 `null` versions, archives written before this release, and jobs
+  never fully verified fall back to full verification automatically. The deletion
+  report's `archive_verification` field is `version_bound_incremental` or
+  `full_content`.
 - SDK requests have timeouts and bounded retries. Retryable remote failures retain
   journal/staging state and are eligible for scheduler retry. Authentication,
   permission, missing-object and precondition failures stop for operator action.
@@ -147,7 +163,9 @@ completed manifests from both S3 and Azure; see its README and remote TOML examp
 
 Configure bucket access for GetObject and PutObject on the selected prefix,
 ListBucket as needed to distinguish missing keys, and DeleteObject for only the
-`.coldctl-probe-*` keys used by `destination test`. Coldctl does not delete archive
+`.coldctl-probe-*` keys used by `destination test`. On a versioned S3 bucket, also
+grant GetObjectVersion to the agent and the Gateway, because reads name the
+recorded version. Azure and GCS version reads use the ordinary read permission. Coldctl does not delete archive
 objects. Use customer-managed bucket encryption, retention, versioning and access
 controls appropriate for the deployment. These remain customer configuration;
 emulator tests cannot establish their correctness. Objects must remain immutable

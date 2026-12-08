@@ -10,6 +10,9 @@ pub enum DestinationConfig {
     S3(S3Config),
     Azure(super::azure::AzureConfig),
     Gcs(super::gcs::GcsConfig),
+    /// Test-only in-process store that can model versioned buckets.
+    #[cfg(test)]
+    Memory(super::memory::MemoryConfig),
 }
 impl From<S3Config> for DestinationConfig {
     fn from(config: S3Config) -> Self {
@@ -32,6 +35,8 @@ impl DestinationConfig {
             Self::S3(_) => "s3",
             Self::Azure(_) => "azure",
             Self::Gcs(_) => "gcs",
+            #[cfg(test)]
+            Self::Memory(_) => "memory",
         }
     }
     pub(super) fn build(&self) -> Result<Box<dyn object_store::ObjectStore>, Error> {
@@ -39,6 +44,8 @@ impl DestinationConfig {
             Self::S3(config) => Ok(Box::new(config.build()?)),
             Self::Azure(config) => Ok(Box::new(config.build()?)),
             Self::Gcs(config) => Ok(Box::new(config.build(120).map_err(super::object::network)?)),
+            #[cfg(test)]
+            Self::Memory(config) => Ok(Box::new(config.build())),
         }
     }
     pub(super) fn key(&self, key: &str) -> Result<object_store::path::Path, Error> {
@@ -46,6 +53,10 @@ impl DestinationConfig {
             Self::S3(config) => config.key(key),
             Self::Azure(config) => config.key(key),
             Self::Gcs(config) => config.key(key).map_err(super::object::network),
+            #[cfg(test)]
+            Self::Memory(_) => super::object::key_valid(key)
+                .then(|| object_store::path::Path::from(key))
+                .ok_or(Error::DestinationConfiguration("invalid object key")),
         }
     }
 
@@ -57,6 +68,8 @@ impl DestinationConfig {
             ),
             Self::S3(config) => format!("s3://{}/{}", config.bucket, config.prefix),
             Self::Gcs(config) => format!("gs://{}/{}", config.bucket, config.prefix),
+            #[cfg(test)]
+            Self::Memory(config) => format!("memory://{}", config.name),
         }
     }
     pub fn validate(&self) -> Result<(), Error> {
@@ -64,6 +77,8 @@ impl DestinationConfig {
             Self::S3(config) => config.validate(),
             Self::Azure(config) => config.validate(),
             Self::Gcs(config) => config.validate().map_err(|_| Error::DestinationConfiguration("invalid GCS configuration; check bucket, prefix, credential reference and loopback endpoint")),
+            #[cfg(test)]
+            Self::Memory(_) => Ok(()),
         }
     }
 }
