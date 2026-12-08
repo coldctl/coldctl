@@ -13,18 +13,18 @@ members = [
 resolver = "2"
 
 [workspace.package]
-version = "0.1.3"
+version = "0.1.4"
 edition = "2024"
 license = "Apache-2.0"
 repository = "https://github.com/coldctl/coldctl"
 homepage = "https://www.coldctl.com"
 
 [workspace.dependencies]
-coldctl-core = { version = "0.1.3", path = "crates/coldctl-core" }
-coldctl-cloud = { version = "0.1.3", path = "crates/coldctl-cloud" }
+coldctl-core = { version = "0.1.4", path = "crates/coldctl-core" }
+coldctl-cloud = { version = "0.1.4", path = "crates/coldctl-cloud" }
 clap = { version = "4", features = ["derive"] }
 
-coldctl-connector-protocol = { version = "0.1.3", path = "crates/coldctl-connector-protocol" }
+coldctl-connector-protocol = { version = "0.1.4", path = "crates/coldctl-connector-protocol" }
 
 # Debug builds keep full debug info for workspace crates only. Dependency debug
 # info pushed debug connector executables past the 256 MiB signed-package limit
