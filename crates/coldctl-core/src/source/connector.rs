@@ -144,12 +144,12 @@ pub async fn launch_pinned(
             "Database connector missing; install the selected engine, or configure its absolute development executable path",
         ));
     }
-    if let Some(pin) = expected {
-        if pin.id != engine || coldctl_connector_runtime::digest(&path)? != pin.sha256 {
-            return Err(Error::Archive(
-                "connector version or digest changed; restore the pinned executable before resume",
-            ));
-        }
+    if let Some(pin) = expected
+        && (pin.id != engine || coldctl_connector_runtime::digest(&path)? != pin.sha256)
+    {
+        return Err(Error::Archive(
+            "connector version or digest changed; restore the pinned executable before resume",
+        ));
     }
     let mut client = Client::launch(
         path,
