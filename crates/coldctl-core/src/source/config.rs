@@ -46,6 +46,21 @@ pub enum SourceConnection {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         ca_env: Option<String>,
     },
+    Sqlserver {
+        host: String,
+        port: u16,
+        database: String,
+        user: String,
+        tls: TlsMode,
+        password_env: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ca_env: Option<String>,
+    },
+    SqlserverUrlEnv {
+        variable: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ca_env: Option<String>,
+    },
     UrlEnv {
         variable: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -123,7 +138,7 @@ fn parse_url(value: &str, allow_password: bool, engine: &str) -> Result<Resolved
     let url = url::Url::parse(value).map_err(|_| {
         Error::SourceConfiguration("expected a database URL with host, user, and database")
     })?;
-    if !(if matches!(engine, "mysql" | "mongodb") {
+    if !(if matches!(engine, "mysql" | "mongodb" | "sqlserver") {
         url.scheme() == engine
     } else {
         matches!(url.scheme(), "postgres" | "postgresql")
@@ -175,6 +190,7 @@ fn parse_url(value: &str, allow_password: bool, engine: &str) -> Result<Resolved
     }
     let port = url.port().unwrap_or(match engine {
         "mysql" => 3306,
+        "sqlserver" => 1433,
         "mongodb" => 27017,
         _ => 5432,
     });
@@ -200,12 +216,27 @@ impl SourceConnection {
             "mongodb"
         } else if url.starts_with("mysql://") {
             "mysql"
+        } else if url.starts_with("sqlserver://") {
+            "sqlserver"
         } else {
             "postgres"
         };
         let parsed = parse_url(url, false, engine)?;
         if engine == "mongodb" {
             let connection = Self::Mongodb {
+                host: parsed.host,
+                port: parsed.port,
+                database: parsed.database,
+                user: parsed.user,
+                tls: parsed.tls,
+                password_env,
+                ca_env: None,
+            };
+            connection.validate()?;
+            return Ok(connection);
+        }
+        if engine == "sqlserver" {
+            let connection = Self::Sqlserver {
                 host: parsed.host,
                 port: parsed.port,
                 database: parsed.database,
@@ -252,6 +283,8 @@ impl SourceConnection {
             | Self::MongodbUrlEnv { ca_env, .. }
             | Self::Mysql { ca_env, .. }
             | Self::MysqlUrlEnv { ca_env, .. }
+            | Self::Sqlserver { ca_env, .. }
+            | Self::SqlserverUrlEnv { ca_env, .. }
             | Self::Postgres { ca_env, .. }
             | Self::UrlEnv { ca_env, .. } => *ca_env = ca,
         }
@@ -261,12 +294,21 @@ impl SourceConnection {
         match self {
             Self::Mysql { .. } | Self::MysqlUrlEnv { .. } => "mysql",
             Self::Mongodb { .. } | Self::MongodbUrlEnv { .. } => "mongodb",
+            Self::Sqlserver { .. } | Self::SqlserverUrlEnv { .. } => "sqlserver",
             _ => "postgres",
         }
     }
     pub fn from_mysql_url_env(variable: String) -> Result<Self, Error> {
         validate_env(&variable)?;
         Ok(Self::MysqlUrlEnv {
+            variable,
+            ca_env: None,
+        })
+    }
+
+    pub fn from_sqlserver_url_env(variable: String) -> Result<Self, Error> {
+        validate_env(&variable)?;
+        Ok(Self::SqlserverUrlEnv {
             variable,
             ca_env: None,
         })
@@ -306,6 +348,12 @@ impl SourceConnection {
         }
         | Self::MysqlUrlEnv {
             ca_env: Some(v), ..
+        }
+        | Self::Sqlserver {
+            ca_env: Some(v), ..
+        }
+        | Self::SqlserverUrlEnv {
+            ca_env: Some(v), ..
         } = self
         {
             validate_env(v)?;
@@ -313,7 +361,8 @@ impl SourceConnection {
         match self {
             Self::MongodbUrlEnv { variable, .. }
             | Self::UrlEnv { variable, .. }
-            | Self::MysqlUrlEnv { variable, .. } => validate_env(variable),
+            | Self::MysqlUrlEnv { variable, .. }
+            | Self::SqlserverUrlEnv { variable, .. } => validate_env(variable),
             Self::Mongodb {
                 host,
                 port,
@@ -324,6 +373,14 @@ impl SourceConnection {
                 ca_env: _,
             }
             | Self::Mysql {
+                host,
+                port,
+                database,
+                user,
+                password_env,
+                ..
+            }
+            | Self::Sqlserver {
                 host,
                 port,
                 database,
@@ -365,7 +422,8 @@ impl SourceConnection {
         let mut resolved = match self {
             Self::MongodbUrlEnv { variable, .. }
             | Self::UrlEnv { variable, .. }
-            | Self::MysqlUrlEnv { variable, .. } => {
+            | Self::MysqlUrlEnv { variable, .. }
+            | Self::SqlserverUrlEnv { variable, .. } => {
                 parse_url(&environment(variable)?, true, self.engine())
             }
             Self::Mongodb {
@@ -378,6 +436,15 @@ impl SourceConnection {
                 ..
             }
             | Self::Mysql {
+                host,
+                port,
+                database,
+                user,
+                password_env,
+                tls,
+                ..
+            }
+            | Self::Sqlserver {
                 host,
                 port,
                 database,
@@ -425,6 +492,14 @@ impl SourceConnection {
             ..
         }
         | Self::MysqlUrlEnv {
+            ca_env: Some(variable),
+            ..
+        }
+        | Self::Sqlserver {
+            ca_env: Some(variable),
+            ..
+        }
+        | Self::SqlserverUrlEnv {
             ca_env: Some(variable),
             ..
         } = self

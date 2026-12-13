@@ -213,15 +213,14 @@ pub(crate) fn verify_batches(paths: &StatePaths, job: &store::Job) -> Result<(),
             if field.name() != &column.name
                 || field.is_nullable() != column.nullable
                 || field.data_type() != &kind
-                || field.metadata().get(
-                    if column.postgres_type.starts_with("mysql:")
-                        || column.postgres_type.starts_with("mongodb:")
-                    {
+                || field
+                    .metadata()
+                    .get(if crate::source::native_type(&column.postgres_type) {
                         "coldctl.native_type"
                     } else {
                         "coldctl.postgres_type"
-                    },
-                ) != Some(&column.postgres_type)
+                    })
+                    != Some(&column.postgres_type)
             {
                 return Err(invalid(()));
             }
@@ -268,7 +267,7 @@ pub(crate) fn verify_batches(paths: &StatePaths, job: &store::Job) -> Result<(),
                         )?;
                         crate::format::bson::key(a.value(index))?
                     } else {
-                        super::key::ArchiveKey::from(crate::source::mysql_types::cursor(
+                        super::key::ArchiveKey::from(crate::source::key_cursor(
                             &job.plan.columns[key_index].postgres_type,
                             a.value(index),
                         )?)

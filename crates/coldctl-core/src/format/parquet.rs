@@ -87,16 +87,16 @@ pub fn encode(
             crate::format::bson::ID_TYPE | crate::format::bson::DOCUMENT_TYPE => {
                 (DataType::Utf8, Arc::new(StringArray::from(values)))
             }
-            kind if crate::source::mysql_types::parts(kind).is_ok() => {
+            kind if crate::source::mysql_types::parts(kind).is_ok()
+                || crate::source::sqlserver_types::parts(kind).is_ok() =>
+            {
                 (DataType::Utf8, Arc::new(StringArray::from(values)))
             }
             _ => return Err(Error::Archive("unsupported Parquet column type")),
         };
         fields.push(
             Field::new(&column.name, kind, column.nullable).with_metadata(HashMap::from([(
-                if column.postgres_type.starts_with("mysql:")
-                    || column.postgres_type.starts_with("mongodb:")
-                {
+                if crate::source::native_type(&column.postgres_type) {
                     "coldctl.native_type".into()
                 } else {
                     "coldctl.postgres_type".into()

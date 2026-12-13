@@ -46,6 +46,8 @@ pub enum AddCommand {
     Mysql(add::Args),
     /// Configure a MongoDB primary endpoint. TLS is required by default.
     Mongodb(add::Args),
+    /// Configure one SQL Server 2019/2022 or Azure SQL endpoint with SQL authentication. TLS is required by default.
+    Sqlserver(add::Args),
 }
 
 pub async fn run(args: Args, paths: &StatePaths) -> Result<(), Box<dyn std::error::Error>> {
@@ -59,6 +61,9 @@ pub async fn run(args: Args, paths: &StatePaths) -> Result<(), Box<dyn std::erro
         Command::Add {
             source: AddCommand::Mongodb(options),
         } => add::run(options, paths, args.output, "mongodb")?,
+        Command::Add {
+            source: AddCommand::Sqlserver(options),
+        } => add::run(options, paths, args.output, "sqlserver")?,
         Command::List => list::run(paths, args.output)?,
         Command::Show { name } => show::run(paths, &name, args.output)?,
         Command::Remove { name } => remove::run(paths, &name, args.output)?,

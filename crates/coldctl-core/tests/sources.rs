@@ -257,6 +257,43 @@ fn mysql_configuration_keeps_engine_and_secret_references_without_resolving_them
 }
 
 #[test]
+fn sqlserver_configuration_keeps_engine_and_secret_references_without_resolving_them() {
+    let (_temp, paths) = setup();
+    let config = SourceConnection::from_url(
+        "sqlserver://reader@db.example.com/sales",
+        Some("ABSENT_SQLSERVER_PASSWORD".into()),
+    )
+    .unwrap()
+    .with_ca_env(Some("ABSENT_SQLSERVER_CA".into()))
+    .unwrap();
+    assert_eq!(config.engine(), "sqlserver");
+    let saved = sources::add(&paths, "sqlserver", config.clone()).unwrap();
+    assert_eq!(saved.source_type, "sqlserver");
+    assert_eq!(
+        sources::show(&paths, "sqlserver").unwrap().connection,
+        config
+    );
+    if let SourceConnection::Sqlserver { port, tls, .. } = config {
+        assert_eq!(port, 1433);
+        assert_eq!(tls, TlsMode::Require);
+    } else {
+        panic!("wrong engine")
+    }
+    let reference =
+        SourceConnection::from_sqlserver_url_env("ABSENT_SQLSERVER_URL".into()).unwrap();
+    assert_eq!(reference.engine(), "sqlserver");
+    assert!(reference.resolve().is_err());
+    for value in [
+        "sqlserver://u:secret@host/db",
+        "sqlserver://u@host/db?sslmode=prefer",
+        "sqlserver://u@host/db?encrypt=false",
+        "sqlserver://u@host,other/db",
+    ] {
+        assert!(SourceConnection::from_url(value, None).is_err(), "{value}");
+    }
+}
+
+#[test]
 fn mongodb_configuration_keeps_engine_and_secret_references_without_resolving_them() {
     let (_temp, paths) = setup();
     let config = SourceConnection::from_url(

@@ -5,12 +5,29 @@ pub mod mysql_types;
 pub mod postgres;
 pub mod postgres_archive;
 pub mod postgres_restore;
+pub mod sqlserver_types;
 
 use crate::error::Error;
 use serde::{Deserialize, Serialize};
 use std::future::Future;
 
 pub use config::SourceConnection;
+
+/// Engine-native column types carry their own prefix; PostgreSQL types are bare.
+pub fn native_type(kind: &str) -> bool {
+    kind.starts_with("mysql:")
+        || kind.starts_with("mongodb:")
+        || kind.starts_with(sqlserver_types::PREFIX)
+}
+
+/// Durable integer cursor for an archived key value of the given native type.
+pub fn key_cursor(kind: &str, value: &str) -> Result<i64, Error> {
+    if kind.starts_with(sqlserver_types::PREFIX) {
+        sqlserver_types::cursor(kind, value)
+    } else {
+        mysql_types::cursor(kind, value)
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Source {

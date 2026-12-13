@@ -190,6 +190,10 @@ impl PostgresArchive {
                 .columns
                 .iter()
                 .all(|column| crate::source::mysql_types::parts(&column.postgres_type).is_ok()),
+            "sqlserver" => plan
+                .columns
+                .iter()
+                .all(|column| crate::source::sqlserver_types::parts(&column.postgres_type).is_ok()),
             "mongodb" => {
                 plan.columns == crate::format::bson::columns() && plan.primary_key == "_id"
             }
@@ -304,7 +308,7 @@ impl ArchiveSource for PostgresArchive {
                     )?;
                     crate::format::bson::key(value)?
                 } else {
-                    ArchiveKey::from(crate::source::mysql_types::cursor(
+                    ArchiveKey::from(crate::source::key_cursor(
                         &plan.columns[key].postgres_type,
                         value,
                     )?)

@@ -14,7 +14,7 @@ import tomllib
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-COMPONENTS = ('coldctl', 'coldctl-connector-postgres', 'coldctl-connector-mysql', 'coldctl-connector-mongodb')
+COMPONENTS = ('coldctl', 'coldctl-connector-postgres', 'coldctl-connector-mysql', 'coldctl-connector-mongodb', 'coldctl-connector-sqlserver')
 PLATFORMS = {'x86_64-pc-windows-msvc': ('windows-x64', '.zip'), 'x86_64-unknown-linux-gnu': ('linux-x64', '.tar.gz')}
 NAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,255}\Z')
 TAG = re.compile(r'v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-(?:alpha|beta|rc)\.[1-9][0-9]*)?\Z')
@@ -168,7 +168,7 @@ def smoke_registry(out, release_version, root, signed, work):
     subprocess.run([*command, 'init'], check=True, timeout=60)
     subprocess.run([*command, 'connector', 'registry', '--url', str(signed),
                     '--root', str(root), '--root-sha256', digest(root)], check=True, timeout=60)
-    for engine in ('postgres', 'mysql', 'mongodb'):
+    for engine in ('postgres', 'mysql', 'mongodb', 'sqlserver'):
         subprocess.run([*command, 'connector', 'install', engine, '--version', release_version,
                         '--file', str(signed)], check=True, timeout=300)
     subprocess.run([*command, 'connector', 'doctor'], check=True, timeout=60)
@@ -221,7 +221,7 @@ coldctl connector registry --url https://github.com/{args.repo}/releases/latest/
 {install}
 ```
 
-Replace postgres with mysql or mongodb as needed. The root key never enters CI.
+Replace postgres with mysql, mongodb or sqlserver as needed. The root key never enters CI.
 Prerelease assets are previews; the latest registry URL resolves to the latest stable release.
 `connector-registry.zip` provides a signed offline repository for `connector install --file`.
 Operator documentation: https://www.coldctl.com/docs. Bundled INSTALL.txt explains installation; BUILD-INFO.json lists available guides.

@@ -337,7 +337,7 @@ mod tests {
         for invalid in [false, true] {
             let (_temp, paths) = fixture();
             let conn = open_live(&paths).unwrap();
-            conn.execute_batch("DROP TABLE archive_deletion_batches; DROP TRIGGER deletion_counts_insert; DROP TRIGGER deletion_counts_update; ALTER TABLE archive_deletions DROP COLUMN rows_deferred; ALTER TABLE archive_deletions DROP COLUMN rows_absent_uncertain; ALTER TABLE archive_deletions DROP COLUMN deletion_mode; ALTER TABLE archive_deletions DROP COLUMN attribution_baseline; DELETE FROM schema_migrations WHERE version=20;").unwrap();
+            conn.execute_batch("DROP TABLE archive_deletion_batches; DROP TRIGGER deletion_counts_insert; DROP TRIGGER deletion_counts_update; ALTER TABLE archive_deletions DROP COLUMN rows_deferred; ALTER TABLE archive_deletions DROP COLUMN rows_absent_uncertain; ALTER TABLE archive_deletions DROP COLUMN deletion_mode; ALTER TABLE archive_deletions DROP COLUMN attribution_baseline; DELETE FROM schema_migrations WHERE version>=20;").unwrap();
             conn.execute("UPDATE archive_deletions SET batches=1,rows_processed=?1,rows_deleted=2,rows_absent=1,completed=1",[if invalid {4} else {3}]).unwrap();
             let result = crate::state::initialize(&paths, "upgrade");
             if invalid {

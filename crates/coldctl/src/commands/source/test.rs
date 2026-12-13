@@ -11,6 +11,12 @@ pub async fn run(
     output: Output,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let source = sources::show(paths, name)?;
+    let engine = match source.connection.engine() {
+        "mysql" => "MySQL",
+        "mongodb" => "MongoDB",
+        "sqlserver" => "SQL Server",
+        _ => "PostgreSQL",
+    };
     let info = ConnectorSource::in_state(source.connection, paths)
         .test_connection()
         .await?;
@@ -19,7 +25,7 @@ pub async fn run(
         Output::Table => {
             crate::output::success(&format!("Connected to source '{name}'."));
             println!(
-                "Database  {}\nUser      {}\nPostgreSQL {}",
+                "Database  {}\nUser      {}\nServer    {engine} {}",
                 text(&info.database),
                 text(&info.user),
                 text(&info.server_version)

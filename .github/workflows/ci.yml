@@ -27,7 +27,7 @@ jobs:
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: '3.12'
-      - run: cargo build --locked -p coldctl-connector-postgres -p coldctl-connector-mysql -p coldctl-connector-mongodb
+      - run: cargo build --locked -p coldctl-connector-postgres -p coldctl-connector-mysql -p coldctl-connector-mongodb -p coldctl-connector-sqlserver
       - shell: bash
         run: |
           connector="$GITHUB_WORKSPACE/target/debug/coldctl-connector-postgres"
@@ -36,6 +36,7 @@ jobs:
           echo "COLDCTL_SIGNED_TEST_BINARY=$connector" >> "$GITHUB_ENV"
           echo "COLDCTL_SIGNED_TEST_MYSQL_BINARY=${connector/postgres/mysql}" >> "$GITHUB_ENV"
           echo "COLDCTL_SIGNED_TEST_MONGODB_BINARY=${connector/postgres/mongodb}" >> "$GITHUB_ENV"
+          echo "COLDCTL_SIGNED_TEST_SQLSERVER_BINARY=${connector/postgres/sqlserver}" >> "$GITHUB_ENV"
       - run: cargo test --workspace --locked
       - run: cargo test -p coldctl-core native_connector_runs_with_a_package_lease --locked -- --ignored
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
@@ -72,13 +73,14 @@ jobs:
           persist-credentials: false
       - run: rustup toolchain install 1.89.0 --profile minimal
       - run: psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 -c 'CREATE DATABASE coldctl_test_restore'
-      - run: cargo build --locked -p coldctl-connector-postgres -p coldctl-connector-mysql -p coldctl-connector-mongodb
+      - run: cargo build --locked -p coldctl-connector-postgres -p coldctl-connector-mysql -p coldctl-connector-mongodb -p coldctl-connector-sqlserver
       - run: echo "COLDCTL_POSTGRES_CONNECTOR=$GITHUB_WORKSPACE/target/debug/coldctl-connector-postgres" >> "$GITHUB_ENV"
       - run: echo "COLDCTL_SIGNED_TEST_BINARY=$GITHUB_WORKSPACE/target/debug/coldctl-connector-postgres" >> "$GITHUB_ENV"
       - run: echo "COLDCTL_SIGNED_TEST_MYSQL_BINARY=$GITHUB_WORKSPACE/target/debug/coldctl-connector-mysql" >> "$GITHUB_ENV"
       - run: echo "COLDCTL_SIGNED_TEST_MONGODB_BINARY=$GITHUB_WORKSPACE/target/debug/coldctl-connector-mongodb" >> "$GITHUB_ENV"
+      - run: echo "COLDCTL_SIGNED_TEST_SQLSERVER_BINARY=$GITHUB_WORKSPACE/target/debug/coldctl-connector-sqlserver" >> "$GITHUB_ENV"
       # Object-storage integration tests run in the s3, azure and gcs jobs with their own fixtures.
-      - run: cargo test --workspace --exclude coldctl-connector-mysql --exclude coldctl-connector-mongodb --locked -- --ignored --skip s3_ --skip azure_ --skip gcs_
+      - run: cargo test --workspace --exclude coldctl-connector-mysql --exclude coldctl-connector-mongodb --exclude coldctl-connector-sqlserver --locked -- --ignored --skip s3_ --skip azure_ --skip gcs_
   mysql:
     runs-on: ubuntu-24.04
     timeout-minutes: 35
@@ -112,6 +114,44 @@ jobs:
           echo 'COLDCTL_CA_END' >> "$GITHUB_ENV"
       - run: cargo build --locked -p coldctl-connector-mysql
       - run: cargo test -p coldctl-connector-mysql --locked -- --ignored
+  sqlserver:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ['2019', '2022']
+    services:
+      sqlserver:
+        image: mcr.microsoft.com/mssql/server:${{ matrix.version }}-latest
+        env:
+          ACCEPT_EULA: 'Y'
+          MSSQL_SA_PASSWORD: Coldctl_disposable_ci_1
+        ports: ['1433:1433']
+    env:
+      RUSTUP_TOOLCHAIN: 1.89.0
+      COLDCTL_ALLOW_UNVERIFIED_CONNECTOR: "1"
+      COLDCTL_TEST_SQLSERVER_URL: sqlserver://sa:Coldctl_disposable_ci_1@localhost:1433/coldctl_test_source?sslmode=disable
+      COLDCTL_TEST_SQLSERVER_RESTORE_URL: sqlserver://sa:Coldctl_disposable_ci_1@localhost:1433/coldctl_test_restore?sslmode=disable
+      COLDCTL_TEST_SQLSERVER_ROLE_PASSWORD: Coldctl_role_disposable_ci_1
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install 1.89.0 --profile minimal
+      - name: Create disposable qualification databases
+        shell: bash
+        run: |
+          container=${{ job.services.sqlserver.id }}
+          docker cp scripts/sqlserver_test_bootstrap.sql "$container:/tmp/bootstrap.sql"
+          for attempt in $(seq 1 40); do
+            if docker exec "$container" bash -c 'sqlcmd=/opt/mssql-tools18/bin/sqlcmd; flags=-C; [ -x "$sqlcmd" ] || { sqlcmd=/opt/mssql-tools/bin/sqlcmd; flags=; }; "$sqlcmd" $flags -b -S localhost -U sa -P "$MSSQL_SA_PASSWORD" -i /tmp/bootstrap.sql'; then exit 0; fi
+            sleep 3
+          done
+          exit 1
+      - run: echo "COLDCTL_SQLSERVER_CONNECTOR=$GITHUB_WORKSPACE/target/debug/coldctl-connector-sqlserver" >> "$GITHUB_ENV"
+      - run: cargo build --locked -p coldctl-connector-sqlserver
+      - run: cargo test -p coldctl-connector-sqlserver --locked -- --ignored --test-threads=1
   mongodb:
     # MongoDB 8.0 rejects newer kernels (SERVER-121912); 22.04 uses kernel 6.8.
     runs-on: ubuntu-22.04

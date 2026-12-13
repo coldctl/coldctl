@@ -9,6 +9,7 @@ members = [
     "crates/coldctl-connector-postgres",
     "crates/coldctl-connector-mysql",
     "crates/coldctl-connector-mongodb",
+    "crates/coldctl-connector-sqlserver",
 ]
 resolver = "2"
 

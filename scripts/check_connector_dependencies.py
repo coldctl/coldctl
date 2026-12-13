@@ -6,7 +6,7 @@ tree = subprocess.check_output(
     text=True,
 )
 names = {line.split()[0] for line in tree.splitlines()}
-forbidden = {"tokio-postgres", "postgres-native-tls", "postgres-protocol", "postgres-types", "mysql", "mysql_async", "mysql_common", "mongodb"}
+forbidden = {"tokio-postgres", "postgres-native-tls", "postgres-protocol", "postgres-types", "mysql", "mysql_async", "mysql_common", "mongodb", "tiberius"}
 if names & forbidden:
     raise SystemExit("Database driver leaked into the base: " + ", ".join(sorted(names & forbidden)))
-print("Base dependency boundary: no PostgreSQL/MySQL/MongoDB drivers")
+print("Base dependency boundary: no PostgreSQL/MySQL/MongoDB/SQL Server drivers")

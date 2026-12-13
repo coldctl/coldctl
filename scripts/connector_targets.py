@@ -57,7 +57,7 @@ def main():
     args.out.mkdir(parents=True, exist_ok=False)
     entrypoint = "connector.exe" if "windows" in args.target else "connector"
     schema = {"$schema": "https://json-schema.org/draft/2020-12/schema", "description": "Coldctl database configuration. Credentials are environment references; native validation is authoritative.", "type": "object", "properties": {"host": {"type": "string"}, "port": {"type": "integer", "minimum": 1, "maximum": 65535}, "database": {"type": "string"}, "user": {"type": "string"}, "tls": {"enum": ["require", "disable"]}, "password_env": {"type": ["string", "null"]}}, "required": ["host", "port", "database", "user", "tls"], "additionalProperties": False}
-    if identity["connector"]["id"] in ("mysql", "mongodb"):
+    if identity["connector"]["id"] in ("mysql", "mongodb", "sqlserver"):
         schema["properties"]["ca_env"] = {"type": ["string", "null"]}
     # Cargo.lock is the complete resolved dependency inventory, not an SBOM/license attestation.
     inventory = {"format": "cargo-lock", "contents": (root / "Cargo.lock").read_text(encoding="utf-8")}

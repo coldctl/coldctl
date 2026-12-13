@@ -159,7 +159,7 @@ class ReleaseTests(unittest.TestCase):
                     else:
                         release.smoke_registry(work, '1.2.3', root, work, work)
                         installs = [c.args[0][5] for c in run.call_args_list if 'install' in c.args[0]]
-                        self.assertEqual(installs, ['postgres', 'mysql', 'mongodb'])
+                        self.assertEqual(installs, ['postgres', 'mysql', 'mongodb', 'sqlserver'])
                         self.assertEqual(run.call_args.args[0][-1], 'doctor')
 
 

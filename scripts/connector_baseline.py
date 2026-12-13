@@ -32,7 +32,7 @@ def main():
         archive.writestr(entry,data,compresslevel=9)
     dependencies=command("cargo","tree","--offline","-p","coldctl-connector-protocol","--edges","normal","--prefix","none","--format","{p}")
     names=sorted({line.split()[0] for line in dependencies.splitlines()})
-    assert not {"tokio-postgres","mysql","mongodb","rusqlite","arrow-array","parquet"}.intersection(names)
+    assert not {"tokio-postgres","mysql","mongodb","tiberius","rusqlite","arrow-array","parquet"}.intersection(names)
     report={"purpose":"Phase 1 baseline before database driver extraction; not a size-reduction claim", "version":version,"target":args.target,"profile":args.profile,"host_os":platform.system(),"rustc":command("rustc","--version"),"commit":command("git","rev-parse","HEAD"),"working_tree_dirty":bool(command("git","status","--porcelain")),"cargo_lock_sha256":hashlib.sha256((ROOT/"Cargo.lock").read_bytes()).hexdigest(),"executable_bytes":len(data),"executable_sha256":hashlib.sha256(data).hexdigest(),"single_binary_zip_deflate9_bytes":len(compressed.getvalue()),"compression_scope":"Executable only; excludes docs, signing metadata, dependencies installed outside executable", "protocol_dependency_packages":names,"job_peak_rss_bytes":None,"throughput_rows_per_second":None,"unmeasured":"Job memory/throughput require controlled database fixtures and are not inferred from binary size"}
     (ROOT/args.output).write_text(json.dumps(report,indent=2)+"\n",encoding="utf-8")
     print(json.dumps({k:report[k] for k in ["version","target","executable_bytes","single_binary_zip_deflate9_bytes"]}))

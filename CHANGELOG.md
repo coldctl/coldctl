@@ -3,6 +3,26 @@
 User-facing changes in each release. The release workflow copies the matching
 section into the GitHub release notes.
 
+## Unreleased
+
+### New
+
+- **SQL Server sources.** `coldctl source add sqlserver` and the separate signed
+  `coldctl-connector-sqlserver` support SQL Server 2019 and 2022 and Azure SQL
+  with SQL logins over verified TLS: test, discovery with foreign keys,
+  analysis, bounded archive export with resume and verification, and
+  read-back-verified restore into a separate database. Archives use manifest
+  format 5. Source deletion, table groups, recurring archives and Archive
+  Gateway serving are not available for SQL Server yet. See
+  [CONNECTORS.md](CONNECTORS.md#sql-server).
+
+### Changed
+
+- State schema 21 admits SQL Server sources; run `coldctl init` after upgrading.
+  Monitoring accepts schemas 17 through 21.
+- `source test` labels the server version with its engine instead of always
+  printing "PostgreSQL".
+
 ## v0.1.4
 
 ### New

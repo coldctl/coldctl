@@ -34,6 +34,12 @@ pub fn run(
             }
             | SourceConnection::MysqlUrlEnv {
                 ca_env: Some(v), ..
+            }
+            | SourceConnection::Sqlserver {
+                ca_env: Some(v), ..
+            }
+            | SourceConnection::SqlserverUrlEnv {
+                ca_env: Some(v), ..
             } = &source.connection
             {
                 println!("TLS CA env  {v}");
@@ -41,7 +47,8 @@ pub fn run(
             match source.connection {
                 SourceConnection::MongodbUrlEnv { variable, .. }
                 | SourceConnection::UrlEnv { variable, .. }
-                | SourceConnection::MysqlUrlEnv { variable, .. } => {
+                | SourceConnection::MysqlUrlEnv { variable, .. }
+                | SourceConnection::SqlserverUrlEnv { variable, .. } => {
                     println!("URL env     {variable} (value hidden; resolved only when connecting)")
                 }
                 SourceConnection::Mongodb {
@@ -54,6 +61,15 @@ pub fn run(
                     ..
                 }
                 | SourceConnection::Mysql {
+                    host,
+                    port,
+                    database,
+                    user,
+                    tls,
+                    password_env,
+                    ..
+                }
+                | SourceConnection::Sqlserver {
                     host,
                     port,
                     database,
