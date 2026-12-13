@@ -21,7 +21,7 @@ impl ArchiveKey {
     pub fn matches_engine(self, engine: &str) -> bool {
         matches!(
             (self, engine),
-            (Self::Integer(_), "postgres" | "mysql") | (Self::ObjectId(_), "mongodb")
+            (Self::Integer(_), "postgres" | "mysql" | "sqlserver") | (Self::ObjectId(_), "mongodb")
         )
     }
     pub fn object_id(bytes: [u8; 12]) -> Self {

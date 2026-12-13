@@ -57,9 +57,10 @@ jobs:
       - run: python scripts/package.py --target ${{ matrix.target }} --component coldctl-connector-postgres --require-clean
       - run: python scripts/package.py --target ${{ matrix.target }} --component coldctl-connector-mysql --require-clean
       - run: python scripts/package.py --target ${{ matrix.target }} --component coldctl-connector-mongodb --require-clean
+      - run: python scripts/package.py --target ${{ matrix.target }} --component coldctl-connector-sqlserver --require-clean
       - shell: bash
         run: |
-          for engine in postgres mysql mongodb; do
+          for engine in postgres mysql mongodb sqlserver; do
             binary="target/${{ matrix.target }}/release/coldctl-connector-$engine"
             if [[ "$RUNNER_OS" == "Windows" ]]; then binary="$binary.exe"; fi
             python scripts/connector_targets.py --binary "$binary" --target "${{ matrix.target }}" --out "target/unsigned-connector-targets/$engine"

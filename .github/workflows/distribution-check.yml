@@ -36,7 +36,7 @@ jobs:
       - name: Build base agent and separate connector packages
         shell: bash
         run: |
-          for component in coldctl coldctl-connector-postgres coldctl-connector-mysql coldctl-connector-mongodb; do
+          for component in coldctl coldctl-connector-postgres coldctl-connector-mysql coldctl-connector-mongodb coldctl-connector-sqlserver; do
             python scripts/package.py --target '${{ matrix.target }}' --component "$component" --require-clean
           done
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

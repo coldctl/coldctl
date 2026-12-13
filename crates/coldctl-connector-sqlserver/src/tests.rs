@@ -1,0 +1,542 @@
+use super::*;
+use crate::sqlserver::{Conn, q, rows};
+use coldctl_core::{
+    archive::{controls::ExecutionControls, executor, planner, verifier},
+    paths::StatePaths,
+    policy::model::PolicyConfig,
+    source::{DataSource, SourceConnection, postgres::PostgresSource, postgres_restore},
+    state::{self, archive as store, destinations, sources},
+};
+
+#[test]
+fn deletion_and_parent_selection_are_refused_with_distinct_errors() {
+    assert_eq!(
+        classify(&Error::Archive("SQL Server authentication failed")),
+        runtime::Error::Authentication
+    );
+    assert_eq!(
+        classify(&Error::Archive(
+            "SQL Server row exceeds supported byte limit"
+        )),
+        runtime::Error::OversizedRow
+    );
+    assert_eq!(
+        classify(&Error::Archive(
+            "unsupported column: SQL Server computed, generated, column-set or non-portable type"
+        )),
+        runtime::Error::UnsupportedColumn
+    );
+    let mut server = Server::default();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    for request in [
+        Request::DeleteBatch { rows: vec![] },
+        Request::ParentSelectionFinish,
+    ] {
+        assert!(runtime.block_on(server.dispatch(request)).is_err());
+    }
+}
+
+fn suffix() -> u128 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos()
+}
+
+async fn admin(variable: &str) -> (SourceConnection, Conn) {
+    let config = SourceConnection::from_sqlserver_url_env(variable.into()).unwrap();
+    let conn = sqlserver::connect(&config.resolve().unwrap())
+        .await
+        .unwrap();
+    (config, conn)
+}
+
+async fn run(conn: &mut Conn, sql: &str) {
+    conn.simple_query(sql)
+        .await
+        .unwrap()
+        .into_results()
+        .await
+        .unwrap();
+}
+
+async fn scalar(conn: &mut Conn, sql: &str) -> i64 {
+    rows(conn, sql, &[]).await.unwrap()[0]
+        .try_get::<i64, _>(0)
+        .unwrap()
+        .unwrap()
+}
+
+fn run_options(max: Option<u64>) -> executor::RunOptions {
+    executor::RunOptions {
+        source_stability: planner::SourceStability::QuiescentCopy,
+        allow_repeat: false,
+        minimum_free_bytes: 1,
+        execution: ExecutionControls {
+            max_rows: max,
+            ..Default::default()
+        },
+        shutdown: Default::default(),
+        progress: None,
+    }
+}
+
+fn restore(table: &str) -> postgres_restore::Options {
+    postgres_restore::Options {
+        target: "target".into(),
+        schema: "dbo".into(),
+        table: table.into(),
+        confirm_separate_target: true,
+        max_batches: None,
+        shutdown: Default::default(),
+        validate_only: false,
+        progress: None,
+    }
+}
+
+const COLUMNS: &str = "id BIGINT PRIMARY KEY, created_at DATETIME2(7) NOT NULL, legacy_dt DATETIME, small_dt SMALLDATETIME, \
+    offset_dt DATETIMEOFFSET(7), day DATE, clock TIME(7), amount DECIMAL(38,10), cash MONEY, ratio FLOAT, \
+    narrow REAL, flag BIT, guid UNIQUEIDENTIFIER, note NVARCHAR(100) COLLATE Latin1_General_100_CI_AS_SC, \
+    legacy VARCHAR(50) COLLATE SQL_Latin1_General_CP1_CI_AS, fixed CHAR(5) COLLATE Latin1_General_CI_AS, \
+    bytes VARBINARY(30), stamp BINARY(4), body NVARCHAR(MAX) COLLATE Latin1_General_100_CI_AS_SC";
+
+const VALUES: &str = "'2020-01-01 00:00:00.1234567', '2020-01-02 03:04:05.997', '2020-01-02 03:04', \
+    '2020-01-02 03:04:05.1234567 -05:30', '0001-01-01', '23:59:59.9999999', \
+    -1234567890123456789012345678.0123456789, -922337203685477.5808, 1.2345678901234567E+300, \
+    1.17549435E-38, 1, 'B8C1B3D1-7E6A-4C0E-9C51-0F6E1D5A2B3C', N'PRIVATE_SQLSERVER snow 雪 😀 '' quote', \
+    'caf' + CHAR(233) + ' ' + CHAR(128), 'ab', 0x0001FF207F, 0xDEADBEEF, REPLICATE(N'x', 4000)";
+
+#[tokio::test]
+#[ignore = "requires disposable SQL Server 2019/2022 source and restore databases and the built connector; see CONNECTORS.md"]
+async fn sqlserver_archive_resume_restore_and_least_privilege() {
+    let (source_admin_config, mut source_admin) = admin("COLDCTL_TEST_SQLSERVER_URL").await;
+    let (_, mut target_admin) = admin("COLDCTL_TEST_SQLSERVER_RESTORE_URL").await;
+    let resolved = source_admin_config.resolve().unwrap();
+    let n = suffix();
+    let table = format!("events_{n}");
+    let restored = format!("restored_{n}");
+    let reader = format!("coldctl_reader_{n}");
+    let writer = format!("coldctl_writer_{n}");
+    let password = std::env::var("COLDCTL_TEST_SQLSERVER_ROLE_PASSWORD").unwrap();
+    let source_table = sqlserver::table("dbo", &table);
+    let target_table = sqlserver::table("dbo", &restored);
+    run(
+        &mut source_admin,
+        &format!("CREATE TABLE {source_table}({COLUMNS})"),
+    )
+    .await;
+    for key in [i64::MIN, -1, 0, 1, i64::MAX] {
+        run(
+            &mut source_admin,
+            &format!("INSERT INTO {source_table} VALUES({key}, {VALUES})"),
+        )
+        .await;
+    }
+    // A recent row is never eligible; NULLs survive in every nullable column.
+    run(
+        &mut source_admin,
+        &format!("INSERT INTO {source_table}(id, created_at) VALUES(42, SYSUTCDATETIME())"),
+    )
+    .await;
+    run(&mut source_admin, &format!("UPDATE {source_table} SET legacy_dt=NULL, small_dt=NULL, offset_dt=NULL, day=NULL, clock=NULL, amount=NULL, cash=NULL, ratio=NULL, narrow=NULL, flag=NULL, guid=NULL, note=NULL, legacy=NULL, fixed=NULL, bytes=NULL, stamp=NULL, body=NULL WHERE id=1")).await;
+    // Server-level logins with database users holding only the documented grants.
+    run(&mut source_admin, &format!(
+        "CREATE LOGIN {r} WITH PASSWORD=N'{password}', CHECK_POLICY=OFF; CREATE USER {r} FOR LOGIN {r}; ALTER ROLE db_datareader ADD MEMBER {r}; \
+         CREATE LOGIN {w} WITH PASSWORD=N'{password}', CHECK_POLICY=OFF;",
+        r = q(&reader), w = q(&writer)
+    )).await;
+    run(&mut target_admin, &format!(
+        "CREATE USER {w} FOR LOGIN {w}; GRANT CREATE TABLE TO {w}; GRANT ALTER, SELECT, INSERT, UPDATE ON SCHEMA::dbo TO {w};",
+        w = q(&writer)
+    )).await;
+    let role = |user: &str, db: &str| {
+        SourceConnection::from_url(
+            &format!(
+                "sqlserver://{user}@{}:{}/{db}?sslmode=disable",
+                resolved.host, resolved.port
+            ),
+            Some("COLDCTL_TEST_SQLSERVER_ROLE_PASSWORD".into()),
+        )
+        .unwrap()
+    };
+    let reader_config = role(&reader, "coldctl_test_source");
+    let writer_config = role(&writer, "coldctl_test_restore");
+    let mut restricted = sqlserver::connect(&reader_config.resolve().unwrap())
+        .await
+        .unwrap();
+    assert!(
+        restricted
+            .execute(format!("DELETE FROM {source_table}"), &[])
+            .await
+            .is_err()
+    );
+    drop(restricted);
+    // A self-signed container certificate must not pass required TLS.
+    let mut tls = resolved.clone();
+    tls.tls = coldctl_core::source::config::TlsMode::Require;
+    assert!(sqlserver::connect(&tls).await.is_err());
+    let mut wrong = resolved.clone();
+    wrong.password = Some("PRIVATE_WRONG_PASSWORD".into());
+    let error = sqlserver::connect(&wrong).await.err().unwrap();
+    assert!(error.to_string().contains("authentication"));
+    assert!(!error.to_string().contains("PRIVATE_WRONG_PASSWORD"));
+
+    let temp = tempfile::tempdir().unwrap();
+    let paths = StatePaths::resolve(Some(&temp.path().join("state"))).unwrap();
+    state::initialize(&paths, "test").unwrap();
+    sources::add(&paths, "source", reader_config.clone()).unwrap();
+    sources::add(&paths, "target", writer_config).unwrap();
+    destinations::add_local(&paths, "disk", &temp.path().join("archive")).unwrap();
+    let info = PostgresSource::in_state(reader_config.clone(), &paths)
+        .test_connection()
+        .await
+        .unwrap();
+    assert_eq!(info.database, "coldctl_test_source");
+    let discovery = PostgresSource::in_state(reader_config.clone(), &paths)
+        .discover()
+        .await
+        .unwrap();
+    let found = discovery
+        .tables
+        .iter()
+        .find(|t| t.name == table)
+        .expect("table discovered");
+    assert_eq!(found.primary_key, ["id"]);
+    assert_eq!(found.schema, "dbo");
+    assert!(
+        found
+            .indexes
+            .iter()
+            .any(|i| i.primary && i.method == "btree")
+    );
+    assert!(
+        found
+            .columns
+            .iter()
+            .any(|c| c.name == "note" && c.data_type == "nvarchar(100)")
+    );
+    let analysis = PostgresSource::in_state(reader_config.clone(), &paths)
+        .analyze()
+        .await
+        .unwrap();
+    assert!(analysis.tables.iter().any(
+        |t| t.table.name == table && t.time_candidates.iter().any(|c| c.column == "created_at")
+    ));
+    store::policy_create(
+        &paths,
+        "events",
+        "source",
+        "disk",
+        PolicyConfig {
+            schema: "dbo".into(),
+            table: table.clone(),
+            time_column: "created_at".into(),
+            older_than_days: 365,
+            batch_size: 2,
+            equals_column: None,
+            equals_value: None,
+        },
+    )
+    .unwrap();
+    let paused = executor::run(&paths, "events", run_options(Some(2)))
+        .await
+        .unwrap();
+    assert_eq!(paused.status, store::JobStatus::Paused);
+    assert_eq!(paused.rows_processed, 2);
+    let done = executor::resume_with_controls(
+        &paths,
+        &paused.id,
+        true,
+        ExecutionControls {
+            minimum_free_bytes: 1,
+            ..Default::default()
+        },
+        Default::default(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(done.rows_processed, 5);
+    assert_eq!(done.last_key, Some(i64::MAX.into()));
+    verifier::verify(&paths, &done.id).unwrap();
+    let directory = temp.path().join("archive").join(&done.id);
+    let manifest: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(directory.join("manifest.json")).unwrap()).unwrap();
+    assert_eq!(manifest["format_version"], 5);
+    let recovered = StatePaths::resolve(Some(&temp.path().join("recovered"))).unwrap();
+    state::initialize(&recovered, "test").unwrap();
+    coldctl_core::archive::recovery::import(&recovered, &directory, None).unwrap();
+    // Deletion is explicitly unavailable, before any source access.
+    let refused = coldctl_core::archive::deletion::run(
+        &paths,
+        &done.id,
+        coldctl_core::archive::deletion::Options {
+            confirm_delete: true,
+            confirm_original_source: true,
+            max_batches: None,
+            shutdown: Default::default(),
+        },
+    )
+    .await
+    .unwrap_err();
+    assert!(
+        refused
+            .to_string()
+            .contains("does not support verified source deletion")
+    );
+    assert_eq!(
+        scalar(
+            &mut source_admin,
+            &format!("SELECT COUNT_BIG(*) FROM {source_table}")
+        )
+        .await,
+        6
+    );
+
+    // Restore one batch, then inject a failure into the second batch.
+    let mut partial = restore(&restored);
+    partial.max_batches = Some(1);
+    let saved = postgres_restore::run(&paths, &done.id, partial)
+        .await
+        .unwrap();
+    assert_eq!(saved.rows, 2);
+    assert_eq!(saved.status, "paused");
+    run(&mut target_admin, &format!(
+        "CREATE TRIGGER dbo.fail_{n} ON {target_table} AFTER INSERT AS IF EXISTS(SELECT 1 FROM inserted WHERE id=1) THROW 50000, 'injected failure', 1;"
+    )).await;
+    assert!(
+        postgres_restore::run(&paths, &done.id, restore(&restored))
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        scalar(
+            &mut target_admin,
+            &format!("SELECT COUNT_BIG(*) FROM {target_table}")
+        )
+        .await,
+        2
+    );
+    run(&mut target_admin, &format!("DROP TRIGGER dbo.fail_{n}")).await;
+    let complete = postgres_restore::run(&paths, &done.id, restore(&restored))
+        .await
+        .unwrap();
+    assert_eq!((complete.rows, complete.status), (5, "completed"));
+    assert_eq!(
+        postgres_restore::run(&paths, &done.id, restore(&restored))
+            .await
+            .unwrap()
+            .rows,
+        5
+    );
+    // Byte-exact round trip, compared on the server with binary collations.
+    let columns = rows(
+        &mut source_admin,
+        &format!("SELECT name FROM sys.columns WHERE object_id=OBJECT_ID(N'{source_table}') ORDER BY column_id"),
+        &[],
+    )
+    .await
+    .unwrap()
+    .iter()
+    .map(|r| sqlserver::required(r, 0).unwrap())
+    .collect::<Vec<_>>();
+    let fingerprint = |t: &str| {
+        format!(
+            "SELECT {} FROM {t} WHERE id<>42",
+            columns
+                .iter()
+                .map(|c| format!("CAST({} AS varbinary(max))", q(c)))
+                .collect::<Vec<_>>()
+                .join(",")
+        )
+    };
+    let source_values = rows(
+        &mut source_admin,
+        &fingerprint(&format!("coldctl_test_source.{source_table}")),
+        &[],
+    )
+    .await
+    .unwrap();
+    let target_values = rows(
+        &mut target_admin,
+        &fingerprint(&format!("coldctl_test_restore.{target_table}")),
+        &[],
+    )
+    .await
+    .unwrap();
+    let bytes = |rows: Vec<tiberius::Row>| {
+        let mut out = rows
+            .iter()
+            .map(|r| {
+                (0..columns.len())
+                    .map(|i| r.get::<&[u8], _>(i).map(<[u8]>::to_vec))
+                    .collect::<Vec<_>>()
+            })
+            .collect::<Vec<_>>();
+        out.sort();
+        out
+    };
+    assert_eq!(
+        bytes(source_values),
+        bytes(target_values),
+        "round-trip values differ"
+    );
+    // Tampering is caught by full prefix validation on the next invocation.
+    run(
+        &mut target_admin,
+        &format!("UPDATE {target_table} SET note=N'tampered' WHERE id=0"),
+    )
+    .await;
+    assert!(
+        postgres_restore::run(&paths, &done.id, restore(&restored))
+            .await
+            .is_err()
+    );
+    // Recreating the source table with identical columns cannot resume the old identity.
+    let mut fresh = run_options(Some(2));
+    fresh.allow_repeat = true;
+    let stopped = executor::run(&paths, "events", fresh).await.unwrap();
+    run(
+        &mut source_admin,
+        &format!("DROP TABLE {source_table}; CREATE TABLE {source_table}({COLUMNS})"),
+    )
+    .await;
+    assert!(
+        executor::resume_with_controls(
+            &paths,
+            &stopped.id,
+            true,
+            ExecutionControls::default(),
+            Default::default()
+        )
+        .await
+        .is_err()
+    );
+    let journal = format!(
+        "_coldctl_restore_{:x}",
+        <sha2::Sha256 as sha2::Digest>::digest(format!("dbo:{restored}"))
+    );
+    run(
+        &mut target_admin,
+        &format!(
+            "DROP TABLE {target_table}; DROP TABLE {}; DROP USER {w};",
+            sqlserver::table("dbo", &journal[..58]),
+            w = q(&writer)
+        ),
+    )
+    .await;
+    run(
+        &mut source_admin,
+        &format!(
+            "DROP TABLE {source_table}; DROP USER {r}; DROP LOGIN {r}; DROP LOGIN {w};",
+            r = q(&reader),
+            w = q(&writer)
+        ),
+    )
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable SQL Server 2019/2022 source database"]
+async fn sqlserver_scans_signed_key_extremes_and_rejects_unqualified_tables() {
+    let (config, mut admin) = admin("COLDCTL_TEST_SQLSERVER_URL").await;
+    let resolved = config.resolve().unwrap();
+    let n = suffix();
+    let policy = |table: &str, batch_size| coldctl_core::policy::model::Policy {
+        id: "fixture".into(),
+        name: "fixture".into(),
+        source: "fixture".into(),
+        destination: "fixture".into(),
+        created_at: "test".into(),
+        config: PolicyConfig {
+            schema: "dbo".into(),
+            table: table.into(),
+            time_column: "created_at".into(),
+            older_than_days: 30,
+            batch_size,
+            equals_column: None,
+            equals_value: None,
+        },
+    };
+    let name = format!("keys_{n}");
+    let qualified = sqlserver::table("dbo", &name);
+    run(&mut admin, &format!("CREATE TABLE {qualified}(id BIGINT PRIMARY KEY, created_at DATETIMEOFFSET, region NVARCHAR(10) COLLATE Latin1_General_CI_AS)")).await;
+    let expected = [i64::MIN, i64::MIN + 1, -1, 0, 1, i64::MAX - 1, i64::MAX];
+    for key in expected {
+        run(
+            &mut admin,
+            &format!("INSERT INTO {qualified} VALUES({key}, '2020-01-01 00:00 +14:00', N'eu')"),
+        )
+        .await;
+    }
+    run(
+        &mut admin,
+        &format!("INSERT INTO {qualified} VALUES(5, '2020-01-01 00:00 +00:00', N'us')"),
+    )
+    .await;
+    let mut scan = archive::SqlserverArchive::connect(resolved.clone())
+        .await
+        .unwrap();
+    let mut filtered = policy(&name, 1);
+    filtered.config.equals_column = Some("region".into());
+    filtered.config.equals_value = Some("eu".into());
+    let plan = scan.plan(filtered, "unused".into()).await.unwrap();
+    let upper = scan.upper_key(&plan).await.unwrap().unwrap();
+    let mut last = None;
+    for key in expected {
+        let batch = scan.read_batch(&plan, last, upper).await.unwrap().unwrap();
+        assert_eq!(batch.rows.len(), 1);
+        assert_eq!(batch.rows[0][0].as_deref(), Some(key.to_string().as_str()));
+        last = Some(batch.last_key.integer().unwrap());
+    }
+    assert!(scan.read_batch(&plan, last, upper).await.unwrap().is_none());
+    // Equality filters are restricted to character columns.
+    let mut numeric = policy(&name, 1);
+    numeric.config.equals_column = Some("id".into());
+    numeric.config.equals_value = Some("1".into());
+    assert!(scan.plan(numeric, "unused".into()).await.is_err());
+    run(&mut admin, &format!("DROP TABLE {qualified}")).await;
+    for (i, definition) in [
+        "id BIGINT PRIMARY KEY, created_at DATE, payload XML",
+        "id NVARCHAR(20) PRIMARY KEY, created_at DATE",
+        "id INT, other INT, created_at DATE, PRIMARY KEY(id, other)",
+        "id INT PRIMARY KEY, created_at DATE, total AS id * 2",
+        "id INT PRIMARY KEY, created_at DATE, version ROWVERSION",
+        "id INT PRIMARY KEY, created_at TIME",
+        "id INT, created_at DATE",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let rejected = format!("rejected_{n}_{i}");
+        run(
+            &mut admin,
+            &format!(
+                "CREATE TABLE {}({definition})",
+                sqlserver::table("dbo", &rejected)
+            ),
+        )
+        .await;
+        assert!(
+            scan.plan(policy(&rejected, 2), "unused".into())
+                .await
+                .is_err(),
+            "{definition}"
+        );
+        run(
+            &mut admin,
+            &format!("DROP TABLE {}", sqlserver::table("dbo", &rejected)),
+        )
+        .await;
+    }
+    // Oversized rows are refused rather than truncated.
+    let wide = format!("wide_{n}");
+    let wide_table = sqlserver::table("dbo", &wide);
+    run(&mut admin, &format!("CREATE TABLE {wide_table}(id INT PRIMARY KEY, created_at DATE, body VARBINARY(MAX)); INSERT INTO {wide_table} VALUES(1, '2020-01-01', CAST(REPLICATE(CAST('x' AS varchar(max)), 30001) AS varbinary(max)))")).await;
+    let plan = scan.plan(policy(&wide, 2), "unused".into()).await.unwrap();
+    let upper = scan.upper_key(&plan).await.unwrap().unwrap();
+    let error = scan.read_batch(&plan, None, upper).await.err().unwrap();
+    assert!(error.to_string().contains("byte limit"));
+    run(&mut admin, &format!("DROP TABLE {wide_table}")).await;
+}

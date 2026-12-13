@@ -1,8 +1,8 @@
 # Connectors and integrations
 
 The base `coldctl` agent talks to databases through separate connector executables:
-`coldctl-connector-postgres`, `coldctl-connector-mysql` and
-`coldctl-connector-mongodb`. Release builds run only signed, installed connector
+`coldctl-connector-postgres`, `coldctl-connector-mysql`,
+`coldctl-connector-mongodb` and `coldctl-connector-sqlserver`. Release builds run only signed, installed connector
 packages (`coldctl connector registry`, `coldctl connector install`); see
 [RELEASING.md](RELEASING.md). Install only the connectors you need.
 
@@ -65,6 +65,52 @@ parent-child policies.
 MongoDB 8.0 replica-set support is available as the separate
 `coldctl-connector-mongodb` executable, with raw BSON archives and transactional
 restore. See the [online documentation](https://www.coldctl.com/docs) for setup, limits and qualification.
+
+## SQL Server
+
+SQL Server 2019 and 2022 (any edition) and Azure SQL Database or Managed Instance
+are supported by the separate `coldctl-connector-sqlserver` executable. It covers
+`source test`, `source discover` (including foreign keys), `analyze`, bounded
+archive export, resume and verification, and transactional restore into a
+separate database. Verified source deletion, coordinated table groups and
+recurring archives are not available for SQL Server yet and are refused. Run
+`coldctl init` to upgrade existing state before adding SQL Server sources.
+
+```bash
+coldctl source add sqlserver --name sales --url 'sqlserver://coldctl_reader@db.example.com:1433/sales' --password-env MSSQL_PASSWORD
+coldctl source test sales
+```
+
+- **Authentication:** SQL logins only. Windows, Kerberos and Microsoft Entra ID
+  authentication are not supported. Azure SQL gateway redirects are followed.
+- **TLS:** required by default, with the server certificate and host name
+  verified against the system trust store. `--tls-ca-env` adds one PEM
+  certificate (the issuing root or intermediate); bundles with more than one
+  certificate are refused because the driver would read only the first.
+  `sslmode=disable` turns encryption off entirely; Azure SQL refuses it.
+- **Privileges:** reading needs `db_datareader` (or `SELECT` on the archived
+  tables). Restore needs `CREATE TABLE` in the target database and `ALTER`,
+  `SELECT`, `INSERT` and `UPDATE` on the target schema.
+- **Tables:** a local user table with a single `TINYINT`, `SMALLINT`, `INT` or
+  `BIGINT` primary key. Policy `--schema` is the SQL Server schema (for example
+  `dbo`); the database comes from the source URL. The time column must be
+  `DATE`, `DATETIME`, `SMALLDATETIME`, `DATETIME2` or `DATETIMEOFFSET`; values
+  without an offset are compared as UTC. `--equals-column` supports character
+  columns only.
+- **Types:** integers, `BIT`, `DECIMAL`/`NUMERIC`, `MONEY`/`SMALLMONEY`, `REAL`,
+  `FLOAT`, the date and time types above plus `TIME`, `CHAR`/`VARCHAR`/`NCHAR`/
+  `NVARCHAR` (including `MAX`, with their collations), `BINARY`/`VARBINARY`
+  (including `MAX`) and `UNIQUEIDENTIFIER`. Tables with `XML`, `SQL_VARIANT`,
+  `ROWVERSION`, spatial, `HIERARCHYID`, deprecated `TEXT`/`NTEXT`/`IMAGE`,
+  computed, generated-always or column-set columns are refused. Values are
+  rendered to text by the server with fixed styles, binary as hex, and every
+  restored batch is read back and compared before it commits. Rows larger than
+  30,000 stored bytes are refused, never truncated.
+- **Archives:** SQL Server archives use manifest format 5. Standalone recovery
+  and import accept it; Archive Gateway does not serve format 5 yet.
+
+Integration tests need disposable 2019 or 2022 servers; see the `sqlserver` job
+in `.github/workflows/ci.yml` and `scripts/sqlserver_test_bootstrap.sql`.
 
 ## Archive Gateway manifest signing
 

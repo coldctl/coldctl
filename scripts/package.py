@@ -59,7 +59,7 @@ def main():
     parser.add_argument("--check-inputs", action="store_true", help="Validate package documentation without building or publishing")
     parser.add_argument("--target", required=False, choices=["x86_64-pc-windows-msvc", "x86_64-unknown-linux-gnu", "aarch64-apple-darwin"])
     parser.add_argument("--require-clean", action="store_true")
-    parser.add_argument("--component", choices=["coldctl", "coldctl-connector-postgres", "coldctl-connector-mysql", "coldctl-connector-mongodb"], default="coldctl")
+    parser.add_argument("--component", choices=["coldctl", "coldctl-connector-postgres", "coldctl-connector-mysql", "coldctl-connector-mongodb", "coldctl-connector-sqlserver"], default="coldctl")
     args = parser.parse_args()
     included, omitted = package_inputs(ROOT)
     if omitted: print("Optional guides not bundled: " + ", ".join(omitted))

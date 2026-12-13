@@ -49,6 +49,11 @@ pub fn add(paths: &StatePaths, name: &str, connection: SourceConnection) -> Resu
             "MySQL source schema needs an upgrade; run coldctl init".into(),
         ));
     }
+    if connection.engine() == "sqlserver" && super::migrations::version(&conn)? < 21 {
+        return Err(Error::InvalidState(
+            "SQL Server source schema needs an upgrade; run coldctl init".into(),
+        ));
+    }
     if connection.engine() == "mongodb" && super::migrations::version(&conn)? < 11 {
         return Err(Error::InvalidState(
             "MongoDB source schema needs an upgrade; run coldctl init".into(),

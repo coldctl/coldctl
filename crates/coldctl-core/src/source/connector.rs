@@ -219,6 +219,17 @@ fn require_ca_support(
     engine: &str,
     resolved: &ResolvedConnection,
 ) -> Result<(), Error> {
+    // The SQL Server driver reads only the first certificate of a CA file.
+    if engine == "sqlserver"
+        && resolved
+            .ca_pem
+            .as_ref()
+            .is_some_and(|pem| pem.matches("-----BEGIN CERTIFICATE-----").count() != 1)
+    {
+        return Err(Error::SourceConfiguration(
+            "SQL Server --tls-ca-env must contain exactly one PEM certificate (the issuing root or intermediate CA)",
+        ));
+    }
     if engine == "postgres"
         && resolved.ca_pem.is_some()
         && !client.hello.features.contains("postgres-ca-v1")
@@ -235,6 +246,7 @@ pub fn host_features() -> std::collections::BTreeSet<String> {
         "legacy-postgres-v2",
         "mysql-text-v1",
         "mongodb-bson-v1",
+        "sqlserver-text-v1",
         "safe-diagnostics-v1",
     ]
     .into_iter()
@@ -247,6 +259,8 @@ pub fn engine_features(engine: &str) -> std::collections::BTreeSet<String> {
         "mongodb-bson-v1"
     } else if engine == "mysql" {
         "mysql-text-v1"
+    } else if engine == "sqlserver" {
+        "sqlserver-text-v1"
     } else {
         "legacy-postgres-v2"
     }
@@ -257,6 +271,7 @@ fn connector_variable(engine: &str) -> &'static str {
     match engine {
         "mysql" => "COLDCTL_MYSQL_CONNECTOR",
         "mongodb" => "COLDCTL_MONGODB_CONNECTOR",
+        "sqlserver" => "COLDCTL_SQLSERVER_CONNECTOR",
         _ => "COLDCTL_POSTGRES_CONNECTOR",
     }
 }

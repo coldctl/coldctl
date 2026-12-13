@@ -457,6 +457,11 @@ async fn installed_mysql_native_connector_runs_with_a_package_lease() {
 async fn installed_mongodb_native_connector_runs_with_a_package_lease() {
     native_package("COLDCTL_SIGNED_TEST_MONGODB_BINARY", "mongodb").await;
 }
+#[tokio::test]
+#[ignore = "requires built SQL Server connector"]
+async fn installed_sqlserver_native_connector_runs_with_a_package_lease() {
+    native_package("COLDCTL_SIGNED_TEST_SQLSERVER_BINARY", "sqlserver").await;
+}
 async fn native_package(variable: &str, engine: &str) {
     use coldctl_connector_runtime::Client;
     let path = PathBuf::from(std::env::var_os(variable).expect("native test binary"));
