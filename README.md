@@ -153,8 +153,8 @@ How it compares with what teams usually do:
 ## What works today
 
 - **Databases:** PostgreSQL; MySQL 8.4 (InnoDB); MongoDB 8.0 replica sets (raw
-  BSON archives); SQL Server 2019/2022 and Azure SQL (archive and restore only,
-  no source deletion yet). Each engine is a separate signed connector. See
+  BSON archives); SQL Server 2019/2022 and Azure SQL (no table groups or
+  recurring archives yet). Each engine is a separate signed connector. See
   [CONNECTORS.md](CONNECTORS.md).
 - **Destinations:** local directory, Amazon S3 and S3-compatible storage, Azure
   Blob Storage, Google Cloud Storage. See [SINKS.md](SINKS.md).
@@ -171,9 +171,9 @@ Limits worth knowing:
 - Deletion is opt-in and off by default.
 - There is no prebuilt macOS or ARM binary. Use the Docker quickstart to evaluate
   on those machines.
-- Oracle, SQL Server source deletion, a built-in SQL/BI endpoint for archives,
-  and retention or legal-hold rules are not supported. Archive Gateway does not
-  yet serve SQL Server archives.
+- Oracle, a built-in SQL/BI endpoint for archives, and retention or legal-hold
+  rules are not supported. Archive Gateway serves SQL Server archives only from
+  a release with manifest format 5 support.
 
 ## Learn more
 

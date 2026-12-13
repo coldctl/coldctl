@@ -12,8 +12,12 @@ section into the GitHub release notes.
   with SQL logins over verified TLS: test, discovery with foreign keys,
   analysis, bounded archive export with resume and verification, and
   read-back-verified restore into a separate database. Archives use manifest
-  format 5. Source deletion, table groups, recurring archives and Archive
-  Gateway serving are not available for SQL Server yet. See
+  format 5. Table groups, recurring archives and Archive Gateway serving are
+  not available for SQL Server yet.
+- **SQL Server verified deletion.** `archive delete` works for SQL Server
+  archives: key-locked batches compared against the archive, refusing tables
+  with triggers or incoming foreign keys. It needs `VIEW DEFINITION` on the
+  database. See [DELETION.md](DELETION.md#sql-server). See
   [CONNECTORS.md](CONNECTORS.md#sql-server).
 
 ### Changed

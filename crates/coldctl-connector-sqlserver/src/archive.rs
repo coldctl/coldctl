@@ -59,6 +59,9 @@ impl SqlserverArchive {
     pub fn identity(&self) -> &str {
         &self.identity
     }
+    pub(crate) fn conn(&mut self) -> &mut Conn {
+        &mut self.conn
+    }
     pub async fn configure_timeouts(&mut self, c: &ExecutionControls) -> Result<(), Error> {
         c.validate()?;
         // SQL Server has no per-session statement timeout; the host deadline bounds each call.
@@ -129,7 +132,7 @@ impl SqlserverArchive {
         let warnings = vec![
             "SQL Server: freeze eligible rows and membership through export/resume under READ COMMITTED; no reusable snapshot is claimed. Naive DATE/DATETIME/DATETIME2 retention values are compared as UTC. Data-only restore preserves the primary key, column types and collations, not secondary indexes, defaults, constraints, triggers or IDENTITY properties.".into(),
             format!("Visible foreign keys: {incoming} incoming, {outgoing} outgoing. Discovery may omit hidden relationships; see source discover for ordered column mappings and referential actions."),
-            "Verified source deletion is not yet available for SQL Server; this archive is export-only.".into(),
+            "Verified deletion (archive delete) requires DELETE plus database VIEW DEFINITION, and refuses tables with triggers or any incoming foreign key, including CASCADE and SET NULL. Coordinated table groups are not available for SQL Server.".into(),
         ];
         let plan = ArchivePlan {
             parent_selection: vec![],
