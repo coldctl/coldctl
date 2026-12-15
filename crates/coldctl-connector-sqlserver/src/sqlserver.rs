@@ -2,7 +2,7 @@
 //! into the base agent. Values are rendered by the server into canonical text so
 //! archives never depend on driver-side numeric, temporal or code-page decoding.
 use coldctl_core::{
-    analysis::{Analysis, TableStatistics},
+    analysis::{AgeStatistics, Analysis, TableStatistics},
     archive::batch::ArchiveColumn,
     error::Error,
     source::{
@@ -27,6 +27,19 @@ pub fn bad() -> Error {
     )
 }
 
+pub const CONNECTION_FAILED: &str = "SQL Server connection failed";
+pub const TLS_FAILED: &str = "SQL Server TLS handshake or certificate validation failed";
+pub const UNAVAILABLE: &str = "SQL Server connection failed: database temporarily unavailable";
+
+/// Azure SQL errors that clear on their own: a serverless database resuming from
+/// auto-pause (40613), reconfiguration or failover (40197, 40143, 4221), service
+/// throttling (40501, 10928, 10929, 49918-49920) and dropped sessions (233, 10053,
+/// 10054, 10060, 40540, 42108, 42109).
+const TRANSIENT: &[u32] = &[
+    233, 4221, 10053, 10054, 10060, 10928, 10929, 40143, 40197, 40501, 40540, 40613, 42108, 42109,
+    49918, 49919, 49920,
+];
+
 pub fn err(e: tiberius::error::Error) -> Error {
     match e {
         tiberius::error::Error::Server(e) => match e.code() {
@@ -37,9 +50,11 @@ pub fn err(e: tiberius::error::Error) -> Error {
                 Error::Archive("SQL Server permission denied")
             }
             1222 => Error::Archive("SQL Server lock timeout"),
+            code if TRANSIENT.contains(&code) => Error::Archive(UNAVAILABLE),
             _ => bad(),
         },
-        _ => Error::Archive("SQL Server connection or TLS failed"),
+        tiberius::error::Error::Tls(_) => Error::Archive(TLS_FAILED),
+        _ => Error::Archive(CONNECTION_FAILED),
     }
 }
 
@@ -75,9 +90,8 @@ fn ca_file(pem: &str) -> Result<tempfile::NamedTempFile, Error> {
         .prefix("coldctl-sqlserver-ca")
         .suffix(".pem")
         .tempfile()
-        .map_err(|_| Error::Archive("SQL Server connection or TLS failed"))?;
-    std::fs::write(file.path(), pem.as_bytes())
-        .map_err(|_| Error::Archive("SQL Server connection or TLS failed"))?;
+        .map_err(|_| Error::Archive(TLS_FAILED))?;
+    std::fs::write(file.path(), pem.as_bytes()).map_err(|_| Error::Archive(TLS_FAILED))?;
     Ok(file)
 }
 
@@ -110,9 +124,9 @@ pub async fn connect(c: &ResolvedConnection) -> Result<Conn, Error> {
     for _ in 0..2 {
         let tcp = TcpStream::connect(config.get_addr())
             .await
-            .map_err(|_| Error::Archive("SQL Server connection or TLS failed"))?;
+            .map_err(|_| Error::Archive(CONNECTION_FAILED))?;
         tcp.set_nodelay(true)
-            .map_err(|_| Error::Archive("SQL Server connection or TLS failed"))?;
+            .map_err(|_| Error::Archive(CONNECTION_FAILED))?;
         match Client::connect(config.clone(), tcp.compat_write()).await {
             Ok(client) => {
                 conn = Some(client);
@@ -125,7 +139,7 @@ pub async fn connect(c: &ResolvedConnection) -> Result<Conn, Error> {
             Err(e) => return Err(err(e)),
         }
     }
-    let mut conn = conn.ok_or(Error::Archive("SQL Server connection or TLS failed"))?;
+    let mut conn = conn.ok_or(Error::Archive(CONNECTION_FAILED))?;
     let (edition, major, database) = {
         let row = first(
             &mut conn,
@@ -370,11 +384,179 @@ impl SqlserverSource {
             );
         }
         let mut result = coldctl_core::analysis::assess(discovery, stats);
-        result.method =
-            "SQL Server catalog estimates (sys.partitions, sys.allocation_units); no source row scans"
-                .into();
+        // Statistics are optional: without them (or without permission) estimates stay unknown.
+        let histograms = time_histograms(&mut conn).await.unwrap_or_default();
+        for entry in &mut result.tables {
+            for candidate in &mut entry.time_candidates {
+                let key = (
+                    entry.table.schema.clone(),
+                    entry.table.name.clone(),
+                    candidate.column.clone(),
+                );
+                let Some(found) = histograms.get(&key) else {
+                    continue;
+                };
+                candidate.age_statistics = age_statistics(&found.steps);
+                if entry.statistics.last_analyzed_at.is_none() {
+                    entry.statistics.last_analyzed_at = found.last_updated.clone();
+                    entry.statistics.estimated_changes_since_analyze = found.modifications;
+                }
+            }
+        }
+        result.method = "SQL Server catalog estimates (sys.partitions, sys.allocation_units) and \
+             existing statistics histograms; no source row scans"
+            .into();
         Ok(result)
     }
+}
+
+/// One statistics object whose leading column is a date/time column.
+#[derive(Default)]
+struct TimeHistogram {
+    stats_id: i32,
+    last_updated: Option<String>,
+    modifications: Option<i64>,
+    /// (RANGE_HI_KEY as Unix seconds, or None for the NULL step; RANGE_ROWS; EQ_ROWS).
+    steps: Vec<(Option<f64>, f64, f64)>,
+}
+
+/// Read existing histograms only (`sys.dm_db_stats_histogram`); never scans table rows.
+/// Per column, the most recently updated statistics object wins.
+async fn time_histograms(
+    conn: &mut Conn,
+) -> Result<BTreeMap<(String, String, String), TimeHistogram>, Error> {
+    let found = rows(
+        conn,
+        "SELECT s.name, t.name, c.name, st.stats_id, \
+         CONVERT(varchar(26), CAST(DATEADD(MINUTE, -DATEPART(TZOFFSET, SYSDATETIMEOFFSET()), sp.last_updated) AS datetime2(6)), 126), \
+         sp.modification_counter, h.step_number, CAST(h.range_rows AS float), CAST(h.equal_rows AS float), \
+         CASE WHEN h.range_high_key IS NULL THEN NULL \
+              WHEN SQL_VARIANT_PROPERTY(h.range_high_key, 'BaseType') = 'datetimeoffset' \
+                THEN DATEDIFF_BIG(MILLISECOND, CAST('1970-01-01' AS datetime2(7)), CAST(SWITCHOFFSET(CAST(h.range_high_key AS datetimeoffset(7)), '+00:00') AS datetime2(7))) \
+              ELSE DATEDIFF_BIG(MILLISECOND, CAST('1970-01-01' AS datetime2(7)), CAST(h.range_high_key AS datetime2(7))) END \
+         FROM sys.stats st \
+         JOIN sys.stats_columns sc ON sc.object_id=st.object_id AND sc.stats_id=st.stats_id AND sc.stats_column_id=1 \
+         JOIN sys.columns c ON c.object_id=sc.object_id AND c.column_id=sc.column_id \
+         JOIN sys.tables t ON t.object_id=st.object_id JOIN sys.schemas s ON s.schema_id=t.schema_id \
+         CROSS APPLY sys.dm_db_stats_properties(st.object_id, st.stats_id) sp \
+         CROSS APPLY sys.dm_db_stats_histogram(st.object_id, st.stats_id) h \
+         WHERE t.is_ms_shipped=0 AND TYPE_NAME(c.system_type_id) IN ('date','datetime','smalldatetime','datetime2','datetimeoffset') \
+         ORDER BY s.name, t.name, c.name, st.stats_id, h.step_number",
+        &[],
+    )
+    .await?;
+    let mut all: BTreeMap<(String, String, String), Vec<TimeHistogram>> = BTreeMap::new();
+    for row in found {
+        let key = (required(&row, 0)?, required(&row, 1)?, required(&row, 2)?);
+        let stats_id = row
+            .try_get::<i32, _>(3)
+            .map_err(|_| bad())?
+            .ok_or_else(bad)?;
+        let list = all.entry(key).or_default();
+        if list.last().is_none_or(|h| h.stats_id != stats_id) {
+            list.push(TimeHistogram {
+                stats_id,
+                last_updated: row
+                    .try_get::<&str, _>(4)
+                    .map_err(|_| bad())?
+                    .map(|v| format!("{v}Z")),
+                modifications: row.try_get::<i64, _>(5).map_err(|_| bad())?,
+                steps: Vec::new(),
+            });
+        }
+        let step = (
+            row.try_get::<i64, _>(9)
+                .map_err(|_| bad())?
+                .map(|ms| ms as f64 / 1000.0),
+            row.try_get::<f64, _>(7).map_err(|_| bad())?.unwrap_or(0.0),
+            row.try_get::<f64, _>(8).map_err(|_| bad())?.unwrap_or(0.0),
+        );
+        if let Some(h) = list.last_mut() {
+            h.steps.push(step);
+        }
+    }
+    Ok(all
+        .into_iter()
+        .filter_map(|(key, list)| {
+            list.into_iter()
+                .max_by(|a, b| {
+                    a.last_updated
+                        .cmp(&b.last_updated)
+                        .then(b.stats_id.cmp(&a.stats_id))
+                })
+                .map(|h| (key, h))
+        })
+        .collect())
+}
+
+/// Convert a SQL Server histogram into the planner model coldctl estimates with:
+/// EQ_ROWS become most-common values, RANGE_ROWS (spread evenly between adjacent
+/// keys, as SQL Server assumes) become an equal-population histogram.
+pub(crate) fn age_statistics(steps: &[(Option<f64>, f64, f64)]) -> Option<AgeStatistics> {
+    const BUCKETS: usize = 100;
+    let ok = |v: f64| v.is_finite() && v >= 0.0;
+    if steps
+        .iter()
+        .any(|(k, r, e)| !ok(*r) || !ok(*e) || k.is_some_and(|k| !k.is_finite()))
+    {
+        return None;
+    }
+    let total: f64 = steps.iter().map(|(_, r, e)| r + e).sum();
+    if total <= 0.0 {
+        return None;
+    }
+    let mut null_rows = 0.0;
+    let mut values = Vec::new();
+    let mut frequencies = Vec::new();
+    // Segments (low, high, rows) holding RANGE_ROWS strictly between two keys.
+    let mut segments = Vec::new();
+    let mut previous: Option<f64> = None;
+    for &(key, range, equal) in steps {
+        let Some(key) = key else {
+            null_rows += range + equal;
+            continue;
+        };
+        if previous.is_some_and(|p| key < p) {
+            return None;
+        }
+        match previous {
+            Some(low) if range > 0.0 => segments.push((low, key, range)),
+            // No lower bound: count the rows at the key itself.
+            None if range > 0.0 => {
+                values.push(key);
+                frequencies.push(range / total);
+            }
+            _ => {}
+        }
+        if equal > 0.0 {
+            values.push(key);
+            frequencies.push(equal / total);
+        }
+        previous = Some(key);
+    }
+    let in_ranges: f64 = segments.iter().map(|s| s.2).sum();
+    let mut bounds = Vec::new();
+    if in_ranges > 0.0 {
+        bounds.push(segments[0].0);
+        let (mut i, mut before) = (0, 0.0);
+        for q in 1..BUCKETS {
+            let target = in_ranges * q as f64 / BUCKETS as f64;
+            while i + 1 < segments.len() && before + segments[i].2 < target {
+                before += segments[i].2;
+                i += 1;
+            }
+            let (low, high, rows) = segments[i];
+            let within = ((target - before) / rows).clamp(0.0, 1.0);
+            bounds.push(low + (high - low) * within);
+        }
+        bounds.push(segments[segments.len() - 1].1);
+    }
+    Some(AgeStatistics {
+        null_fraction: null_rows / total,
+        histogram_bounds: bounds,
+        most_common_values: values,
+        most_common_frequencies: frequencies,
+    })
 }
 
 pub async fn discover(conn: &mut Conn) -> Result<Discovery, Error> {
@@ -740,5 +922,36 @@ mod unit {
         assert!(ca_file(one).is_ok());
         assert!(ca_file(&one.repeat(2)).is_err());
         assert!(ca_file("").is_err());
+    }
+
+    #[test]
+    fn histograms_become_planner_statistics() {
+        // NULL step (10 rows), 10 rows at t=0, 80 rows spread over (0, 100).
+        let stats = age_statistics(&[
+            (None, 0.0, 10.0),
+            (Some(0.0), 0.0, 10.0),
+            (Some(100.0), 80.0, 0.0),
+        ])
+        .unwrap();
+        assert!((stats.null_fraction - 0.1).abs() < 1e-9);
+        assert_eq!(stats.histogram_bounds.len(), 101);
+        assert_eq!(stats.histogram_bounds.first(), Some(&0.0));
+        assert_eq!(stats.histogram_bounds.last(), Some(&100.0));
+        let older = |cutoff| stats.fraction_older_than(cutoff).unwrap();
+        assert!((older(50.0) - 0.5).abs() < 1e-6);
+        assert!((older(-1.0) - 0.0).abs() < 1e-9);
+        assert!((older(1000.0) - 0.9).abs() < 1e-9);
+        // Uneven ranges: 90 of the 100 range rows sit in (0, 10).
+        let skewed = age_statistics(&[
+            (Some(0.0), 0.0, 0.0),
+            (Some(10.0), 90.0, 0.0),
+            (Some(100.0), 10.0, 0.0),
+        ])
+        .unwrap();
+        assert!((skewed.fraction_older_than(10.0).unwrap() - 0.9).abs() < 1e-6);
+        // Unusable inputs.
+        assert!(age_statistics(&[]).is_none());
+        assert!(age_statistics(&[(Some(5.0), 0.0, 1.0), (Some(1.0), 1.0, 1.0)]).is_none());
+        assert!(age_statistics(&[(Some(f64::NAN), 0.0, 1.0)]).is_none());
     }
 }

@@ -109,8 +109,15 @@ coldctl source test sales
   rendered to text by the server with fixed styles, binary as hex, and every
   restored batch is read back and compared before it commits. Rows larger than
   30,000 stored bytes are refused, never truncated.
-- **Archives:** SQL Server archives use manifest format 5. Standalone recovery
-  and import accept it; Archive Gateway does not serve format 5 yet.
+- **Archives:** SQL Server archives use manifest format 5. Standalone recovery,
+  import and Archive Gateway accept it.
+- **Analyze:** age estimates come from existing statistics histograms
+  (`sys.dm_db_stats_histogram`) on the time column; no rows are scanned. Without
+  statistics on that column, or without `SELECT` on it, the older share is
+  reported as unknown.
+- **Azure SQL serverless:** a database resuming from auto-pause briefly refuses
+  connections. coldctl reports this as a retryable connectivity failure; rerun the
+  same command once it is online. Batches already committed are kept.
 
 Integration tests need disposable 2019 or 2022 servers; see the `sqlserver` job
 in `.github/workflows/ci.yml` and `scripts/sqlserver_test_bootstrap.sql`.

@@ -6,7 +6,7 @@ use crate::commands;
 #[command(
     name = "coldctl",
     version,
-    about = "Analyze, archive, verify and restore PostgreSQL data"
+    about = "Analyze, archive, verify and restore PostgreSQL, MySQL, MongoDB and SQL Server data"
 )]
 pub struct Cli {
     /// Override the OS application data directory.

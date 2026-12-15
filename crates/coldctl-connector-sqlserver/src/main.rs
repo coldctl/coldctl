@@ -30,8 +30,17 @@ fn classify(error: &Error) -> runtime::Error {
         if message.contains("timeout") {
             return runtime::Error::Timeout;
         }
-        if message.contains("connection or TLS") {
-            return runtime::Error::Unavailable;
+        if message.contains("TLS handshake") {
+            return runtime::Error::Tls;
+        }
+        if message.contains("connection failed") {
+            return runtime::Error::Connection;
+        }
+        if message.contains("target is busy") {
+            return runtime::Error::Busy;
+        }
+        if message.contains("not owned by this archive") {
+            return runtime::Error::TargetNotOwned;
         }
         if message.contains("byte limit") {
             return runtime::Error::OversizedRow;
@@ -45,7 +54,7 @@ fn classify(error: &Error) -> runtime::Error {
         FailureCategory::Permission => runtime::Error::Permission,
         FailureCategory::Timeout => runtime::Error::Timeout,
         FailureCategory::Schema => runtime::Error::Schema,
-        FailureCategory::Connectivity => runtime::Error::Unavailable,
+        FailureCategory::Connectivity => runtime::Error::Connection,
         FailureCategory::OversizedRow => runtime::Error::OversizedRow,
         _ => runtime::Error::Configuration,
     }
