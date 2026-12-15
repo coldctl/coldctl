@@ -267,23 +267,20 @@ async fn sqlserver_archive_resume_restore_and_least_privilege() {
     let recovered = StatePaths::resolve(Some(&temp.path().join("recovered"))).unwrap();
     state::initialize(&recovered, "test").unwrap();
     coldctl_core::archive::recovery::import(&recovered, &directory, None).unwrap();
-    // Deletion is explicitly unavailable, before any source access.
-    let refused = coldctl_core::archive::deletion::run(
-        &paths,
-        &done.id,
-        coldctl_core::archive::deletion::Options {
-            confirm_delete: true,
-            confirm_original_source: true,
-            max_batches: None,
-            shutdown: Default::default(),
-        },
-    )
-    .await
-    .unwrap_err();
+    // A read-only login cannot delete: the batch rolls back and every row stays.
     assert!(
-        refused
-            .to_string()
-            .contains("does not support verified source deletion")
+        coldctl_core::archive::deletion::run(
+            &paths,
+            &done.id,
+            coldctl_core::archive::deletion::Options {
+                confirm_delete: true,
+                confirm_original_source: true,
+                max_batches: None,
+                shutdown: Default::default(),
+            },
+        )
+        .await
+        .is_err()
     );
     assert_eq!(
         scalar(
@@ -539,4 +536,194 @@ async fn sqlserver_scans_signed_key_extremes_and_rejects_unqualified_tables() {
     let error = scan.read_batch(&plan, None, upper).await.err().unwrap();
     assert!(error.to_string().contains("byte limit"));
     run(&mut admin, &format!("DROP TABLE {wide_table}")).await;
+}
+
+fn delete_options(max_batches: Option<u64>) -> coldctl_core::archive::deletion::Options {
+    coldctl_core::archive::deletion::Options {
+        confirm_delete: true,
+        confirm_original_source: true,
+        max_batches,
+        shutdown: Default::default(),
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable SQL Server 2019/2022 source database and the built connector"]
+async fn sqlserver_verified_deletion_guards_rollback_and_resume() {
+    use coldctl_core::archive::deletion;
+    let (admin_config, mut admin) = admin("COLDCTL_TEST_SQLSERVER_URL").await;
+    let resolved = admin_config.resolve().unwrap();
+    let n = suffix();
+    let name = format!("delete_{n}");
+    let target = sqlserver::table("dbo", &name);
+    let deleter = format!("coldctl_deleter_{n}");
+    let blind = format!("coldctl_blind_{n}");
+    let password = std::env::var("COLDCTL_TEST_SQLSERVER_ROLE_PASSWORD").unwrap();
+    run(&mut admin, &format!("CREATE TABLE {target}(id BIGINT PRIMARY KEY, created_at DATETIME2 NOT NULL, note NVARCHAR(MAX) COLLATE Latin1_General_100_CI_AS_SC, bytes VARBINARY(8))")).await;
+    for key in [i64::MIN, -1, 0, 1, 2, i64::MAX] {
+        run(
+            &mut admin,
+            &format!("INSERT INTO {target} VALUES({key}, '2020-01-01', N'original 雪', 0x00FF)"),
+        )
+        .await;
+    }
+    run(
+        &mut admin,
+        &format!("INSERT INTO {target} VALUES(99, SYSUTCDATETIME(), N'recent', NULL)"),
+    )
+    .await;
+    // Least privilege: SELECT and DELETE on the table plus database VIEW DEFINITION.
+    run(&mut admin, &format!(
+        "CREATE LOGIN {d} WITH PASSWORD=N'{password}', CHECK_POLICY=OFF; CREATE USER {d} FOR LOGIN {d}; \
+         GRANT SELECT, DELETE ON {target} TO {d}; GRANT VIEW DEFINITION TO {d}; \
+         CREATE LOGIN {b} WITH PASSWORD=N'{password}', CHECK_POLICY=OFF; CREATE USER {b} FOR LOGIN {b}; \
+         GRANT SELECT, DELETE ON {target} TO {b};",
+        d = q(&deleter), b = q(&blind)
+    )).await;
+    let role = |user: &str| {
+        SourceConnection::from_url(
+            &format!(
+                "sqlserver://{user}@{}:{}/coldctl_test_source?sslmode=disable",
+                resolved.host, resolved.port
+            ),
+            Some("COLDCTL_TEST_SQLSERVER_ROLE_PASSWORD".into()),
+        )
+        .unwrap()
+    };
+    let temp = tempfile::tempdir().unwrap();
+    let paths = StatePaths::resolve(Some(&temp.path().join("state"))).unwrap();
+    state::initialize(&paths, "test").unwrap();
+    sources::add(&paths, "source", role(&deleter)).unwrap();
+    destinations::add_local(&paths, "disk", &temp.path().join("archive")).unwrap();
+    store::policy_create(
+        &paths,
+        "events",
+        "source",
+        "disk",
+        PolicyConfig {
+            schema: "dbo".into(),
+            table: name.clone(),
+            time_column: "created_at".into(),
+            older_than_days: 365,
+            batch_size: 2,
+            equals_column: None,
+            equals_value: None,
+        },
+    )
+    .unwrap();
+    let job = executor::run(&paths, "events", run_options(None))
+        .await
+        .unwrap();
+    assert_eq!(job.rows_processed, 6);
+    let count_sql = format!("SELECT COUNT_BIG(*) FROM {target}");
+    // A changed value in the second row rolls back the first row's deletion too.
+    run(
+        &mut admin,
+        &format!("UPDATE {target} SET note=N'changed' WHERE id=-1"),
+    )
+    .await;
+    assert!(
+        deletion::run(&paths, &job.id, delete_options(None))
+            .await
+            .is_err()
+    );
+    assert_eq!(scalar(&mut admin, &count_sql).await, 7);
+    run(
+        &mut admin,
+        &format!("UPDATE {target} SET note=N'original 雪' WHERE id=-1"),
+    )
+    .await;
+    // Triggers and every incoming foreign key are refused, even NO ACTION ones.
+    run(
+        &mut admin,
+        &format!("EXEC('CREATE TRIGGER dbo.tr_{n} ON {target} AFTER DELETE AS RETURN')"),
+    )
+    .await;
+    assert!(
+        deletion::run(&paths, &job.id, delete_options(None))
+            .await
+            .is_err()
+    );
+    run(&mut admin, &format!("DROP TRIGGER dbo.tr_{n}")).await;
+    let child = sqlserver::table("dbo", &format!("child_{n}"));
+    run(&mut admin, &format!("CREATE TABLE {child}(id INT PRIMARY KEY, parent BIGINT REFERENCES {target}(id) ON DELETE CASCADE)")).await;
+    let error = deletion::run(&paths, &job.id, delete_options(None))
+        .await
+        .err()
+        .unwrap();
+    assert!(
+        error.to_string().contains("incoming foreign keys"),
+        "{error}"
+    );
+    run(&mut admin, &format!("DROP TABLE {child}")).await;
+    assert_eq!(scalar(&mut admin, &count_sql).await, 7);
+    // Without VIEW DEFINITION hidden triggers or keys cannot be ruled out.
+    let blind_paths = StatePaths::resolve(Some(&temp.path().join("blind"))).unwrap();
+    state::initialize(&blind_paths, "test").unwrap();
+    sources::add(&blind_paths, "source", role(&blind)).unwrap();
+    destinations::add_local(&blind_paths, "disk", &temp.path().join("blind-archive")).unwrap();
+    store::policy_create(
+        &blind_paths,
+        "events",
+        "source",
+        "disk",
+        PolicyConfig {
+            schema: "dbo".into(),
+            table: name.clone(),
+            time_column: "created_at".into(),
+            older_than_days: 365,
+            batch_size: 2,
+            equals_column: None,
+            equals_value: None,
+        },
+    )
+    .unwrap();
+    let blind_job = executor::run(&blind_paths, "events", run_options(None))
+        .await
+        .unwrap();
+    let error = deletion::run(&blind_paths, &blind_job.id, delete_options(None))
+        .await
+        .err()
+        .unwrap();
+    assert!(error.to_string().to_lowercase().contains("permission"), "{error}");
+    assert_eq!(scalar(&mut admin, &count_sql).await, 7);
+    // One batch, then a row deleted outside coldctl is counted absent on resume.
+    let first_batch = deletion::run(&paths, &job.id, delete_options(Some(1)))
+        .await
+        .unwrap();
+    assert_eq!(
+        (first_batch.rows_deleted, first_batch.completed),
+        (2, false)
+    );
+    run(&mut admin, &format!("DELETE FROM {target} WHERE id=1")).await;
+    let done = deletion::run(&paths, &job.id, delete_options(None))
+        .await
+        .unwrap();
+    assert!(done.completed);
+    assert_eq!(
+        (done.rows_processed, done.rows_deleted, done.rows_absent),
+        (6, 5, 1)
+    );
+    // Only the recent, never-archived row remains; a rerun changes nothing.
+    assert_eq!(scalar(&mut admin, &count_sql).await, 1);
+    assert_eq!(
+        scalar(&mut admin, &format!("SELECT MIN(id) FROM {target}")).await,
+        99
+    );
+    assert!(
+        deletion::run(&paths, &job.id, delete_options(None))
+            .await
+            .unwrap()
+            .completed
+    );
+    assert_eq!(scalar(&mut admin, &count_sql).await, 1);
+    run(
+        &mut admin,
+        &format!(
+            "DROP TABLE {target}; DROP USER {d}; DROP LOGIN {d}; DROP USER {b}; DROP LOGIN {b};",
+            d = q(&deleter),
+            b = q(&blind)
+        ),
+    )
+    .await;
 }

@@ -72,8 +72,9 @@ SQL Server 2019 and 2022 (any edition) and Azure SQL Database or Managed Instanc
 are supported by the separate `coldctl-connector-sqlserver` executable. It covers
 `source test`, `source discover` (including foreign keys), `analyze`, bounded
 archive export, resume and verification, and transactional restore into a
-separate database. Verified source deletion, coordinated table groups and
-recurring archives are not available for SQL Server yet and are refused. Run
+separate database, and single-table verified source deletion
+([DELETION.md](DELETION.md#sql-server)). Coordinated table groups and recurring
+archives are not available for SQL Server yet and are refused. Run
 `coldctl init` to upgrade existing state before adding SQL Server sources.
 
 ```bash
@@ -90,7 +91,9 @@ coldctl source test sales
   `sslmode=disable` turns encryption off entirely; Azure SQL refuses it.
 - **Privileges:** reading needs `db_datareader` (or `SELECT` on the archived
   tables). Restore needs `CREATE TABLE` in the target database and `ALTER`,
-  `SELECT`, `INSERT` and `UPDATE` on the target schema.
+  `SELECT`, `INSERT` and `UPDATE` on the target schema. Deletion needs `SELECT`
+  and `DELETE` on the table plus `VIEW DEFINITION` on the database, and refuses
+  tables with triggers or any incoming foreign key.
 - **Tables:** a local user table with a single `TINYINT`, `SMALLINT`, `INT` or
   `BIGINT` primary key. Policy `--schema` is the SQL Server schema (for example
   `dbo`); the database comes from the source URL. The time column must be

@@ -11,8 +11,8 @@ coldctl archive deletion-status <job-id>
 
 `archive delete` removes unchanged source rows only after verifying their completed
 archive. Use `--max-batches <n>` to bound one attempt. Verified deletion is
-available for PostgreSQL, MySQL and MongoDB sources. The sections below describe
-how PostgreSQL and MySQL deletion lock, compare and roll back.
+available for PostgreSQL, MySQL, MongoDB and SQL Server sources. The sections below
+describe how PostgreSQL, MySQL and SQL Server deletion lock, compare and roll back.
 
 ## PostgreSQL
 
@@ -44,6 +44,26 @@ Foreign key checks must remain enabled. Archive-only remains available, but
 explicit coordinated deletion is described below. Relationship
 discovery applies to MySQL and PostgreSQL; rebuild the CLI and matching connector
 together when upgrading from a development build.
+
+## SQL Server
+
+SQL Server verified deletion uses a READ COMMITTED transaction per bounded batch
+(at most 400 keys). It first takes `UPDLOCK` row locks on the batch's archived
+keys. The table intent lock this holds until commit blocks schema modification,
+including creating a trigger or adding or dropping a foreign key that references
+the table, while unrelated inserts and updates continue. Under that lock each batch
+rechecks source identity, columns, primary key and object ID, then refuses the
+batch if the table has any trigger or any incoming foreign key, including
+`CASCADE`, `SET NULL` and self references. Only locked rows whose complete values
+match the archive are deleted; any mismatch rolls back the batch, and missing rows
+are counted as absent for safe replay. Triggers and foreign keys are checked again
+after the `DELETE`, before `COMMIT`.
+
+SQL Server hides triggers and foreign keys from logins that cannot see their
+definitions, so deletion requires `VIEW DEFINITION` on the database in addition to
+`SELECT` and `DELETE` on the table, and fails closed without it. Coordinated
+parent-child groups are not available for SQL Server; archive children with
+their own policies and delete them before removing the parent's foreign keys.
 
 ## Coordinated MySQL and PostgreSQL policies
 

@@ -573,7 +573,7 @@ pub async fn relationships(conn: &mut Conn) -> Result<Relationships, Error> {
         entry.parent_columns.push(v[6].clone());
     }
     Ok(Relationships {
-        visibility: "visible_metadata_only; hidden relationships may exist; SQL Server verified deletion is not yet supported".into(),
+        visibility: "visible_metadata_only; hidden relationships may exist; deletion independently rechecks triggers and incoming foreign keys with VIEW DEFINITION".into(),
         foreign_keys: keys.into_values().collect(),
     })
 }

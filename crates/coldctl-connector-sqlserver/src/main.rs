@@ -1,4 +1,5 @@
 mod archive;
+mod delete;
 mod restore;
 mod sqlserver;
 use coldctl_connector_protocol::{capability::*, model::ConnectorPin};
@@ -10,13 +11,16 @@ use coldctl_core::{
 use serde::Serialize;
 use std::collections::BTreeSet;
 
-const NO_DELETE: &str = "SQL Server connector does not support verified source deletion yet";
+const NO_DELETE: &str = "SQL Server archives cannot be planned with delete; use archive delete";
 
 fn value<T: Serialize>(value: T) -> Result<serde_json::Value, Error> {
     serde_json::to_value(value).map_err(|_| Error::Archive("connector serialization failed"))
 }
 fn classify(error: &Error) -> runtime::Error {
     if let Error::Archive(message) = error {
+        if message.contains("parent deletion blocked for every incoming FK") {
+            return runtime::Error::IncomingForeignKey;
+        }
         if message.contains("authentication") {
             return runtime::Error::Authentication;
         }
@@ -57,6 +61,7 @@ struct Server {
     connection: Option<ResolvedConnection>,
     scan: Option<archive::SqlserverArchive>,
     restore: Option<restore::RestoreSession>,
+    deletion: Option<delete::DeleteSession>,
     bound: Option<(String, Option<coldctl_core::archive::key::ArchiveKey>)>,
 }
 impl Server {
@@ -82,7 +87,20 @@ impl Server {
             | Request::DeleteBatchLiveV1 { .. } => {
                 Err(Error::Archive("live values require PostgreSQL"))
             }
-            Request::DeleteOpen(_) | Request::DeleteBatch { .. } => Err(Error::Archive(NO_DELETE)),
+            Request::DeleteOpen(spec) => {
+                if self.scan.is_some() || self.restore.is_some() || self.deletion.is_some() {
+                    return Err(Error::Archive("session already opened"));
+                }
+                self.deletion = Some(delete::DeleteSession::open(self.connection()?, spec).await?);
+                value(())
+            }
+            Request::DeleteBatch { rows } => value(
+                self.deletion
+                    .as_mut()
+                    .ok_or(Error::Archive("deletion not open"))?
+                    .batch(&rows)
+                    .await?,
+            ),
             Request::ParentSelectionBegin(_)
             | Request::ParentSelectionRows { .. }
             | Request::ParentSelectionFinish => Err(Error::Archive(
@@ -120,7 +138,7 @@ impl Server {
                     .await?,
             ),
             Request::OpenScan => {
-                if self.scan.is_some() || self.restore.is_some() {
+                if self.scan.is_some() || self.restore.is_some() || self.deletion.is_some() {
                     return Err(Error::Archive("session already opened"));
                 }
                 let scan = archive::SqlserverArchive::connect(self.connection()?).await?;
@@ -207,7 +225,7 @@ impl Server {
                 value(batch)
             }
             Request::RestoreOpen(spec) => {
-                if self.restore.is_some() || self.scan.is_some() {
+                if self.restore.is_some() || self.scan.is_some() || self.deletion.is_some() {
                     return Err(Error::Archive("session already opened"));
                 }
                 self.restore = Some(restore::RestoreSession::open(self.connection()?, spec).await?);
@@ -229,6 +247,10 @@ impl Server {
                 value(())
             }
             Request::Close | Request::Cancel => {
+                if let Some(deletion) = self.deletion.as_mut() {
+                    deletion.abort().await;
+                }
+                self.deletion = None;
                 self.scan = None;
                 self.restore = None;
                 self.connection = None;
@@ -256,8 +278,12 @@ async fn serve() -> runtime::Result<()> {
     let hello = Hello {
         protocol: CURRENT,
         connector: pin,
-        // Export and restore only: no verified-delete or parent-selection features.
-        features: features.clone(),
+        // Single-table verified deletion; no coordinated child guard or parent selection.
+        features: features
+            .iter()
+            .cloned()
+            .chain(["verified-delete-v1".into()])
+            .collect(),
         required_host_features: features,
         capabilities: Capabilities {
             source: Some(SourceCapabilities {
@@ -312,6 +338,9 @@ async fn serve() -> runtime::Result<()> {
             Err(_) => Err(runtime::Error::Timeout),
         };
         let failed = result.is_err();
+        if failed && let Some(deletion) = server.deletion.as_mut() {
+            deletion.abort().await;
+        }
         tokio::time::timeout(
             std::time::Duration::from_secs(30),
             transport::send(
