@@ -45,6 +45,12 @@ fn classify(error: &Error) -> runtime::Error {
         if message.contains("row-level security") {
             return runtime::Error::RowSecurity;
         }
+        if message.contains("target is busy") {
+            return runtime::Error::Busy;
+        }
+        if message.contains("not owned by this archive") {
+            return runtime::Error::TargetNotOwned;
+        }
     }
 
     match error.failure().category {

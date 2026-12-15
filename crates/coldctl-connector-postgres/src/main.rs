@@ -35,6 +35,9 @@ fn classify(error: &Error) -> runtime::Error {
         if message.contains("row-level security") {
             return runtime::Error::RowSecurity;
         }
+        if message.contains("target is busy") {
+            return runtime::Error::Busy;
+        }
     }
 
     match error.failure().category {

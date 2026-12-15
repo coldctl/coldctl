@@ -12,8 +12,8 @@ section into the GitHub release notes.
   with SQL logins over verified TLS: test, discovery with foreign keys,
   analysis, bounded archive export with resume and verification, and
   read-back-verified restore into a separate database. Archives use manifest
-  format 5. Table groups, recurring archives and Archive Gateway serving are
-  not available for SQL Server yet.
+  format 5, which Archive Gateway serves. Table groups and recurring archives
+  are not available for SQL Server yet.
 - **SQL Server verified deletion.** `archive delete` works for SQL Server
   archives: key-locked batches compared against the archive, refusing tables
   with triggers or incoming foreign keys. It needs `VIEW DEFINITION` on the
@@ -26,6 +26,17 @@ section into the GitHub release notes.
   Monitoring accepts schemas 17 through 21.
 - `source test` labels the server version with its engine instead of always
   printing "PostgreSQL".
+- `analyze` uses each engine's own terms (for example `DBCC SHRINKFILE` and
+  "statistics histograms" for SQL Server) instead of PostgreSQL's TOAST,
+  `VACUUM FULL` and BRIN wording, and estimates the older share for SQL Server
+  from existing statistics histograms.
+- Clearer connector failures: TLS handshake and certificate errors, connection
+  failures and a target restore table owned by another archive job each get a
+  specific message. Azure SQL transient errors (including a serverless database
+  resuming from auto-pause) are retryable connectivity failures instead of
+  configuration errors. A restore target busy with another restore is reported
+  as busy and retryable.
+- `coldctl --help` names all supported engines.
 
 ## v0.1.4
 

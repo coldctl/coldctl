@@ -32,6 +32,7 @@ pub struct Args {
 
 pub async fn run(args: Args, paths: &StatePaths) -> Result<(), Box<dyn std::error::Error>> {
     let source = sources::show(paths, &args.source)?;
+    let engine = source.connection.engine();
     let mut analysis = ConnectorSource::in_state(source.connection, paths)
         .analyze()
         .await?;
@@ -69,7 +70,7 @@ pub async fn run(args: Args, paths: &StatePaths) -> Result<(), Box<dyn std::erro
                 }))?
             )
         }
-        Output::Table => print_report(&source.name, &analysis, &estimate),
+        Output::Table => print_report(&source.name, &wording(engine), &analysis, &estimate),
     }
     Ok(())
 }
@@ -409,7 +410,54 @@ fn plural(n: usize, word: &str) -> String {
     format!("{n} {word}{}", if n == 1 { "" } else { "s" })
 }
 
-fn print_summary(estimate: &Estimate) {
+/// Engine-specific terms; PostgreSQL wording must not leak into other engines' reports.
+struct Wording {
+    /// What the measured size includes.
+    size: &'static str,
+    /// Label for the table part of the size.
+    data: &'static str,
+    /// Where age estimates come from.
+    statistics: &'static str,
+    /// How freed space is returned to the disk.
+    reclaim: &'static str,
+    /// Label for leading time-range indexes.
+    indexes: &'static str,
+}
+
+fn wording(engine: &str) -> Wording {
+    match engine {
+        "sqlserver" => Wording {
+            size: "data + LOB + indexes",
+            data: "Data",
+            statistics: "statistics histograms",
+            reclaim: "an index rebuild, DBCC SHRINKFILE or a resize",
+            indexes: "Leading rowstore indexes",
+        },
+        "mysql" => Wording {
+            size: "data + indexes",
+            data: "Data",
+            statistics: "index statistics",
+            reclaim: "OPTIMIZE TABLE or a resize",
+            indexes: "Leading B-tree indexes",
+        },
+        "mongodb" => Wording {
+            size: "collection + indexes",
+            data: "Data",
+            statistics: "statistics",
+            reclaim: "compact or a resize",
+            indexes: "Leading indexes",
+        },
+        _ => Wording {
+            size: "table + TOAST + indexes",
+            data: "Table/TOAST",
+            statistics: "planner statistics",
+            reclaim: "VACUUM FULL, pg_repack or a resize",
+            indexes: "Leading B-tree/BRIN indexes",
+        },
+    }
+}
+
+fn print_summary(w: &Wording, estimate: &Estimate) {
     println!(
         "Summary: rows older than {} days (before {} UTC)",
         estimate.older_than_days, estimate.cutoff_utc
@@ -419,8 +467,9 @@ fn print_summary(estimate: &Estimate) {
         estimate.candidate_tables, estimate.analyzed_tables
     );
     println!(
-        "  Candidate size        {:<12} measured (table + TOAST + indexes)",
-        bytes(Some(estimate.candidate_total_bytes))
+        "  Candidate size        {:<12} measured ({})",
+        bytes(Some(estimate.candidate_total_bytes)),
+        w.size
     );
     let coverage = if estimate.tables_without_estimate == 0 {
         String::new()
@@ -432,13 +481,14 @@ fn print_summary(estimate: &Estimate) {
     };
     match estimate.estimated_reclaimable_bytes {
         Some(reclaimable) => println!(
-            "  Older than cutoff     {:<12} estimate, from planner statistics{}",
+            "  Older than cutoff     {:<12} estimate, from {}{}",
             bytes(Some(reclaimable)),
+            w.statistics,
             coverage
         ),
         None => println!(
-            "  Older than cutoff     {:<12} no table has usable planner statistics",
-            "unknown"
+            "  Older than cutoff     {:<12} no table has usable {}",
+            "unknown", w.statistics
         ),
     }
     let price = format!(
@@ -462,7 +512,8 @@ fn print_summary(estimate: &Estimate) {
         "  Excludes backups, replicas and Multi-AZ copies. Deleting rows frees space for reuse inside"
     );
     println!(
-        "  the database; shrinking disk or allocated storage may need VACUUM FULL, pg_repack or a resize."
+        "  the database; shrinking disk or allocated storage may need {}.",
+        w.reclaim
     );
     println!();
     if estimate.tables.is_empty() {
@@ -486,14 +537,13 @@ fn print_summary(estimate: &Estimate) {
                     .unwrap_or_else(|| "unknown".into()),
                 t.estimated_monthly_cost_usd
                     .map(|c| format!("~{}/mo", usd(c)))
-                    .unwrap_or_else(|| {
-                        match t.unknown_reason {
-                            Some(UnknownReason::NoStatistics) => "no planner statistics",
-                            Some(UnknownReason::InsufficientStatistics) => "statistics too sparse",
-                            Some(UnknownReason::UnknownSize) => "size unknown",
-                            None => "",
+                    .unwrap_or_else(|| match t.unknown_reason {
+                        Some(UnknownReason::NoStatistics) => format!("no {}", w.statistics),
+                        Some(UnknownReason::InsufficientStatistics) => {
+                            "statistics too sparse".into()
                         }
-                        .into()
+                        Some(UnknownReason::UnknownSize) => "size unknown".into(),
+                        None => String::new(),
                     }),
             )
         })
@@ -529,10 +579,11 @@ fn print_summary(estimate: &Estimate) {
     println!();
 }
 
-fn print_report(source: &str, analysis: &Analysis, estimate: &Estimate) {
+fn print_report(source: &str, w: &Wording, analysis: &Analysis, estimate: &Estimate) {
     println!("coldctl analyze: {}", text(source));
     println!(
-        "Read-only. Sizes are measured. Values marked \"estimate\" come from existing planner statistics."
+        "Read-only. Sizes are measured. Values marked \"estimate\" come from existing {}.",
+        w.statistics
     );
     println!("No rows were scanned and no data was changed.\n");
     if analysis.tables.is_empty() {
@@ -541,19 +592,20 @@ fn print_report(source: &str, analysis: &Analysis, estimate: &Estimate) {
         );
         return;
     }
-    print_summary(estimate);
+    print_summary(w, estimate);
     println!("Table details (largest first; row counts are estimates)\n");
     for entry in &analysis.tables {
         let table = &entry.table;
         let stats = &entry.statistics;
         println!("{}.{}", text(&table.schema), text(&table.name));
         println!(
-            "  Rows: {} | Total: {} | Table/TOAST: {} | Indexes: {}",
+            "  Rows: {} | Total: {} | {}: {} | Indexes: {}",
             table
                 .estimated_rows
                 .map(|v| format!("~{v:.0}"))
                 .unwrap_or_else(|| "unknown".into()),
             bytes(stats.total_bytes),
+            w.data,
             bytes(stats.table_bytes),
             bytes(stats.index_bytes)
         );
@@ -581,10 +633,7 @@ fn print_report(source: &str, analysis: &Analysis, estimate: &Estimate) {
                     ""
                 }
             );
-            println!(
-                "    Leading B-tree/BRIN indexes: {}",
-                names(&candidate.range_indexes)
-            );
+            println!("    {}: {}", w.indexes, names(&candidate.range_indexes));
             if !candidate.partial_range_indexes.is_empty() {
                 println!(
                     "    Partial indexes (predicate must match policy): {}",

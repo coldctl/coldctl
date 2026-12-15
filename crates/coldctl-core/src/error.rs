@@ -121,7 +121,17 @@ impl Error {
                     C::Connection => (
                         Connectivity,
                         true,
-                        "database connection failed; check host, port, DNS, firewall and server availability",
+                        "database connection failed or the database is temporarily unavailable (for example resuming from auto-pause); check host, port, DNS, firewall and server availability, then retry",
+                    ),
+                    C::Busy => (
+                        Configuration,
+                        true,
+                        "restore target is busy; another restore of the same table is running. Retry after it finishes",
+                    ),
+                    C::TargetNotOwned => (
+                        Configuration,
+                        false,
+                        "restore target table or journal already exists and belongs to a different archive job; choose a new --table, or inspect and drop the old table first",
                     ),
                     C::Protocol => (
                         Configuration,

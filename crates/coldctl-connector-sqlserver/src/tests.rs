@@ -9,6 +9,48 @@ use coldctl_core::{
 };
 
 #[test]
+fn failures_keep_specific_kinds_across_the_connector_transport() {
+    use coldctl_core::error::FailureCategory;
+    let cases = [
+        (sqlserver::TLS_FAILED, runtime::Error::Tls),
+        (sqlserver::CONNECTION_FAILED, runtime::Error::Connection),
+        (sqlserver::UNAVAILABLE, runtime::Error::Connection),
+        ("SQL Server restore target is busy", runtime::Error::Busy),
+        (
+            "SQL Server target or journal already exists and is not owned by this archive",
+            runtime::Error::TargetNotOwned,
+        ),
+        (
+            "SQL Server authentication failed",
+            runtime::Error::Authentication,
+        ),
+        ("SQL Server lock timeout", runtime::Error::Timeout),
+    ];
+    for (message, kind) in cases {
+        let error = classify(&Error::Archive(message));
+        assert_eq!(error, kind, "{message}");
+        let decoded: runtime::Error =
+            serde_json::from_str(&serde_json::to_string(&error).unwrap()).unwrap();
+        assert_eq!(decoded, kind);
+    }
+    // The host renders a paused Azure database as retryable connectivity, not configuration.
+    let failure = Error::Connector(runtime::Error::Connection).failure();
+    assert_eq!(failure.category, FailureCategory::Connectivity);
+    assert!(failure.retryable);
+    assert!(failure.message.contains("temporarily unavailable"));
+    let failure = Error::Connector(runtime::Error::TargetNotOwned).failure();
+    assert!(!failure.retryable);
+    assert!(failure.message.contains("different archive job"));
+    assert!(Error::Connector(runtime::Error::Busy).failure().retryable);
+    assert!(
+        Error::Connector(runtime::Error::Tls)
+            .failure()
+            .message
+            .contains("TLS handshake")
+    );
+}
+
+#[test]
 fn deletion_and_parent_selection_are_refused_with_distinct_errors() {
     assert_eq!(
         classify(&Error::Archive("SQL Server authentication failed")),
@@ -685,7 +727,10 @@ async fn sqlserver_verified_deletion_guards_rollback_and_resume() {
         .await
         .err()
         .unwrap();
-    assert!(error.to_string().to_lowercase().contains("permission"), "{error}");
+    assert!(
+        error.to_string().to_lowercase().contains("permission"),
+        "{error}"
+    );
     assert_eq!(scalar(&mut admin, &count_sql).await, 7);
     // One batch, then a row deleted outside coldctl is counted absent on resume.
     let first_batch = deletion::run(&paths, &job.id, delete_options(Some(1)))

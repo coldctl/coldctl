@@ -36,6 +36,7 @@ pub enum Error {
     RowSecurity,
     IncomingForeignKey,
     Busy,
+    TargetNotOwned,
 }
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -48,7 +49,7 @@ impl std::fmt::Display for Error {
             Self::Tls=>"TLS handshake or certificate validation failed; check the server hostname and trusted CA, or configure --tls-ca-env with the provider CA PEM",
             Self::InvalidCa=>"invalid TLS CA bundle; --tls-ca-env must reference PEM certificate contents, not a file path; TLS must be enabled",
             Self::UnsupportedFilter=>"PostgreSQL --equals-column must name a text/varchar/char column; numeric equality filters are not supported",
-            Self::Connection=>"database connection failed; check host, port, DNS, firewall and server availability",
+            Self::Connection=>"database connection failed or the database is temporarily unavailable; check host, port, DNS, firewall and server availability, then retry",
             Self::Authentication=>"connector authentication rejected; check credential reference",
             Self::Permission=>"connector permission denied; check database privileges",
             Self::Schema=>"connector identity or schema changed; refusing operation",
@@ -56,7 +57,8 @@ impl std::fmt::Display for Error {
             Self::UnsupportedColumn=>"unsupported column type in archive source",
             Self::RowSecurity=>"row-level security is unsupported for archival",
             Self::IncomingForeignKey=>"parent deletion blocked by incoming foreign keys; unarchived children must not be cascaded or modified",
-            Self::Busy=>"connector target is busy",
+            Self::Busy=>"restore target is busy; another restore of the same table is running",
+            Self::TargetNotOwned=>"restore target table or journal already exists and belongs to a different archive job",
         })
     }
 }
