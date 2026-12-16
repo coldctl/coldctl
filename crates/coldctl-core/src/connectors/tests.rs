@@ -502,6 +502,7 @@ async fn native_package(variable: &str, engine: &str) {
         tls: crate::source::config::TlsMode::Disable,
         password: None,
         ca_pem: None,
+        sqlserver_login: None,
     };
     client
         .call::<_, ()>(

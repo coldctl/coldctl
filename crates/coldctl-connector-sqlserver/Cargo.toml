@@ -14,3 +14,5 @@ tokio-util = { version = "0.7", features = ["compat"] }
 tiberius = { version = "0.12.3", default-features = false, features = ["tds73", "native-tls"] }
 tempfile = "3"
 sha2 = "0.10"
+[target.'cfg(windows)'.dependencies]
+tiberius = { version = "0.12.3", default-features = false, features = ["tds73", "native-tls", "winauth"] }

@@ -17,6 +17,15 @@ class AuditPolicy(unittest.TestCase):
             self.assertTrue(findings(self.report(name=name, version=version, advisory=advisory), date(2027, 4, 1)))
             self.assertTrue(findings(self.report(name=name, version="0.0.1", advisory=advisory), last))
             self.assertTrue(findings(self.report(name=name, version=version, advisory="RUSTSEC-2024-0436"), last))
+    def test_unsound_exception_is_exact_and_separate(self):
+        rand = dict(kind="unsound", name="rand", version="0.7.3", advisory="RUSTSEC-2026-0097")
+        self.assertEqual(findings(self.report(**rand), date(2027, 3, 31)), [])
+        self.assertTrue(findings(self.report(**rand), date(2027, 4, 1)))
+        self.assertTrue(findings(self.report(**{**rand, "version": "0.8.5"}), date(2027, 3, 31)))
+        self.assertTrue(findings(self.report(**{**rand, "advisory": "RUSTSEC-2099-0001"}), date(2027, 3, 31)))
+        # An unmaintained exception never covers an unsound finding, and vice versa.
+        self.assertTrue(findings(self.report(**{**rand, "kind": "unmaintained"}), date(2027, 3, 31)))
+        self.assertTrue(findings(self.report(kind="unsound"), date(2026, 12, 31)))
     def test_other_versions_and_warnings_fail(self):
         for changes in [{"version": "1.0.16"}, {"name": "other"}, {"kind": "yanked"}, {"advisory": "RUSTSEC-2099-0001"}]:
             self.assertTrue(findings(self.report(**changes), date(2026, 10, 5)))

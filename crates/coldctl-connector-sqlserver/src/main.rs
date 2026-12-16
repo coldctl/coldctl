@@ -1,6 +1,8 @@
 mod archive;
 mod delete;
+mod outcomes;
 mod restore;
+mod selection;
 mod sqlserver;
 use coldctl_connector_protocol::{capability::*, model::ConnectorPin};
 use coldctl_connector_runtime::{self as runtime, Call, Reply, transport};
@@ -87,22 +89,38 @@ impl Server {
             .as_mut()
             .ok_or(Error::Archive("restore not open"))
     }
+    async fn open_deletion(
+        &mut self,
+        spec: coldctl_core::source::connector::DeleteSpec,
+        live: bool,
+    ) -> Result<serde_json::Value, Error> {
+        if self.scan.is_some() || self.restore.is_some() || self.deletion.is_some() {
+            return Err(Error::Archive("session already opened"));
+        }
+        self.deletion = Some(delete::DeleteSession::open(self.connection()?, spec, live).await?);
+        value(())
+    }
     async fn dispatch(&mut self, request: Request) -> Result<serde_json::Value, Error> {
         match request {
-            Request::MeasurePostgres(_)
-            | Request::ReclaimPostgres { .. }
-            | Request::ValidateLiveV1(_)
-            | Request::DeleteOpenLiveV1(_)
-            | Request::DeleteBatchLiveV1 { .. } => {
-                Err(Error::Archive("live values require PostgreSQL"))
+            Request::MeasurePostgres(spec) => {
+                value(outcomes::measure(self.connection()?, spec).await?)
             }
-            Request::DeleteOpen(spec) => {
-                if self.scan.is_some() || self.restore.is_some() || self.deletion.is_some() {
-                    return Err(Error::Archive("session already opened"));
-                }
-                self.deletion = Some(delete::DeleteSession::open(self.connection()?, spec).await?);
+            Request::ReclaimPostgres { spec, options } => {
+                value(outcomes::reclaim(self.connection()?, spec, options).await?)
+            }
+            Request::ValidateLiveV1(plan) => {
+                delete::validate_live(self.scan()?, &plan).await?;
                 value(())
             }
+            Request::DeleteOpen(spec) => self.open_deletion(spec, false).await,
+            Request::DeleteOpenLiveV1(spec) => self.open_deletion(spec, true).await,
+            Request::DeleteBatchLiveV1 { rows } => value(
+                self.deletion
+                    .as_mut()
+                    .ok_or(Error::Archive("deletion not open"))?
+                    .batch_live(&rows)
+                    .await?,
+            ),
             Request::DeleteBatch { rows } => value(
                 self.deletion
                     .as_mut()
@@ -110,21 +128,39 @@ impl Server {
                     .batch(&rows)
                     .await?,
             ),
-            Request::ParentSelectionBegin(_)
-            | Request::ParentSelectionRows { .. }
-            | Request::ParentSelectionFinish => Err(Error::Archive(
-                "SQL Server connector does not support automatic parent-key selection",
-            )),
+            Request::ParentSelectionBegin(plan) => {
+                self.scan()?.selection_begin(&plan).await?;
+                value(())
+            }
+            Request::ParentSelectionRows { index, rows } => {
+                self.scan()?.selection_rows(index, rows).await?;
+                value(())
+            }
+            Request::ParentSelectionFinish => {
+                self.scan()?.selection_finish()?;
+                value(())
+            }
             Request::Configure(connection) => {
+                use coldctl_core::source::config::SqlserverLogin;
+                // Token and integrated sign-in carry no user name.
+                let userless = matches!(
+                    connection.sqlserver_login,
+                    Some(SqlserverLogin::AccessToken(_) | SqlserverLogin::WindowsIntegrated)
+                );
                 if self.connection.is_some()
                     || connection.port == 0
-                    || [&connection.host, &connection.database, &connection.user]
+                    || [&connection.host, &connection.database]
                         .iter()
                         .any(|s| s.is_empty() || s.len() > 1024 || s.chars().any(char::is_control))
+                    || connection.user.len() > 1024
+                    || connection.user.chars().any(char::is_control)
+                    || connection.user.is_empty() != userless
                     || connection
                         .password
                         .as_ref()
                         .is_some_and(|p| p.len() > 65536)
+                    || (userless && connection.password.is_some())
+                    || matches!(&connection.sqlserver_login, Some(SqlserverLogin::AccessToken(t)) if t.is_empty() || t.len() > 16384)
                 {
                     return Err(Error::Archive("invalid connector configuration"));
                 }
@@ -284,14 +320,21 @@ async fn serve() -> runtime::Result<()> {
         )?,
     };
     let features = BTreeSet::from(["sqlserver-text-v1".into()]);
+    let optional = [
+        "verified-delete-v1",
+        "sqlserver-login-v1",
+        "sqlserver-parent-selection-v1",
+        "sqlserver-empty-children-delete-v1",
+        "sqlserver-live-values-v1",
+        "sqlserver-outcomes-v1",
+    ];
     let hello = Hello {
         protocol: CURRENT,
         connector: pin,
-        // Single-table verified deletion; no coordinated child guard or parent selection.
         features: features
             .iter()
             .cloned()
-            .chain(["verified-delete-v1".into()])
+            .chain(optional.map(str::to_owned))
             .collect(),
         required_host_features: features,
         capabilities: Capabilities {
@@ -372,3 +415,7 @@ async fn serve() -> runtime::Result<()> {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+use tests as tests_support;
+#[cfg(test)]
+mod parity_tests;

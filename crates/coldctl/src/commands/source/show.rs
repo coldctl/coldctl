@@ -1,5 +1,9 @@
 use super::{Output, text};
-use coldctl_core::{paths::StatePaths, source::SourceConnection, state::sources};
+use coldctl_core::{
+    paths::StatePaths,
+    source::{SourceConnection, config::SqlserverAuth},
+    state::sources,
+};
 
 pub fn run(
     paths: &StatePaths,
@@ -43,6 +47,37 @@ pub fn run(
             } = &source.connection
             {
                 println!("TLS CA env  {v}");
+            }
+            if let Some(auth) = source.connection.sqlserver_auth().filter(|a| !a.is_sql()) {
+                println!("Sign-in     {}", auth.label());
+                match auth {
+                    SqlserverAuth::EntraServicePrincipal {
+                        tenant_id,
+                        client_id,
+                        secret_env,
+                    } => println!(
+                        "Tenant      {}\nClient id   {client_id}\nSecret env  {secret_env}",
+                        text(tenant_id)
+                    ),
+                    SqlserverAuth::EntraManagedIdentity {
+                        client_id: Some(id),
+                    } => println!("Client id   {id}"),
+                    SqlserverAuth::EntraWorkloadIdentity {
+                        tenant_id,
+                        client_id,
+                    } => {
+                        if let Some(t) = tenant_id {
+                            println!("Tenant      {}", text(t));
+                        }
+                        if let Some(c) = client_id {
+                            println!("Client id   {c}");
+                        }
+                    }
+                    SqlserverAuth::EntraAccessToken { token_env } => {
+                        println!("Token env   {token_env}")
+                    }
+                    _ => {}
+                }
             }
             match source.connection {
                 SourceConnection::MongodbUrlEnv { variable, .. }

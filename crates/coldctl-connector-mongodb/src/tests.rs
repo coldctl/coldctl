@@ -184,6 +184,7 @@ fn config(database: &str, user: &str) -> ResolvedConnection {
         tls: TlsMode::Require,
         password: Some("coldctl_mongodb_fixture_only".into()),
         ca_pem: Some(std::env::var("COLDCTL_TEST_MONGODB_CA").unwrap()),
+        sqlserver_login: None,
     }
 }
 fn connection(database: &str, user: &str) -> SourceConnection {

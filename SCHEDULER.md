@@ -43,7 +43,8 @@ predicate appropriately and measure source impact.
 
 The stable-source contracts still apply for the entire cycle, including downtime and
 retries: PostgreSQL eligible rows and membership must remain stable; MySQL and MongoDB
-require `quiescent-copy` for each complete cycle. No automatic application write fence
+require `quiescent-copy` for each complete cycle; SQL Server requires
+`quiescent-copy` or `live-values` (changed rows are deferred at deletion). No automatic application write fence
 is installed. Do not use this contract to claim snapshot consistency for a continuously
 changing source. Source identity/schema drift or changed archived rows fail closed.
 MySQL uses its verified InnoDB row-locking deletion path and native UTC DATETIME

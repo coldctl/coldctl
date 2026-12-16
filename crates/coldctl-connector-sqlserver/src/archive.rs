@@ -20,6 +20,7 @@ pub struct SqlserverArchive {
     database: String,
     identity: String,
     plan: Option<ArchivePlan>,
+    pub(crate) selection: Option<crate::selection::Selection>,
 }
 
 /// One bound parameter of a scan predicate.
@@ -54,6 +55,7 @@ impl SqlserverArchive {
             identity: required(&row, 0)?,
             database: required(&row, 1)?,
             plan: None,
+            selection: None,
         })
     }
     pub fn identity(&self) -> &str {
@@ -132,7 +134,7 @@ impl SqlserverArchive {
         let warnings = vec![
             "SQL Server: freeze eligible rows and membership through export/resume under READ COMMITTED; no reusable snapshot is claimed. Naive DATE/DATETIME/DATETIME2 retention values are compared as UTC. Data-only restore preserves the primary key, column types and collations, not secondary indexes, defaults, constraints, triggers or IDENTITY properties.".into(),
             format!("Visible foreign keys: {incoming} incoming, {outgoing} outgoing. Discovery may omit hidden relationships; see source discover for ordered column mappings and referential actions."),
-            "Verified deletion (archive delete) requires DELETE plus database VIEW DEFINITION, and refuses tables with triggers or any incoming foreign key, including CASCADE and SET NULL. Coordinated table groups are not available for SQL Server.".into(),
+            "Verified deletion (archive delete) requires DELETE plus database VIEW DEFINITION, and refuses tables with triggers. A table with incoming foreign keys is deleted only as the parent of a coordinated group (archive group), after its children, and only while no child row still references it.".into(),
         ];
         let plan = ArchivePlan {
             parent_selection: vec![],
@@ -180,7 +182,6 @@ impl SqlserverArchive {
     }
     pub async fn validate_resume(&mut self, plan: &ArchivePlan) -> Result<(), Error> {
         if plan.delete
-            || !plan.parent_selection.is_empty()
             || plan
                 .connector_pin
                 .as_ref()
@@ -207,31 +208,27 @@ impl SqlserverArchive {
         }
         Ok(())
     }
-    fn predicate(plan: &ArchivePlan) -> Result<(String, Vec<Param>), Error> {
+    fn predicate(&self, plan: &ArchivePlan) -> Result<(String, Vec<Param>), Error> {
         if !plan.parent_selection.is_empty() {
+            return Ok((self.selection_predicate(plan)?, vec![]));
+        }
+        if plan
+            .warnings
+            .iter()
+            .any(|w| w.starts_with("Automatic child selection:"))
+        {
             return Err(Error::Archive(
-                "SQL Server connector does not support automatic parent-key selection",
+                "automatic child selection metadata missing; use a compatible agent",
             ));
         }
-        let mut sql = format!(
-            "{} < CONVERT(datetime2(7), @P1, 121)",
-            q(&plan.policy.config.time_column)
-        );
-        let mut params = vec![Param::Text(plan.cutoff_utc.clone())];
-        if let (Some(col), Some(value)) = (
-            &plan.policy.config.equals_column,
-            &plan.policy.config.equals_value,
-        ) {
-            sql.push_str(&format!(" AND {}=@P2", q(col)));
-            params.push(Param::Text(value.clone()));
-        }
-        Ok((sql, params))
+        let (sql, params) = retention(plan, 1);
+        Ok((sql, params.into_iter().map(Param::Text).collect()))
     }
     fn target(plan: &ArchivePlan) -> String {
         table(&plan.policy.config.schema, &plan.policy.config.table)
     }
     pub async fn upper_key(&mut self, plan: &ArchivePlan) -> Result<Option<i64>, Error> {
-        let (predicate, params) = Self::predicate(plan)?;
+        let (predicate, params) = self.predicate(plan)?;
         let key = key_type(plan)?;
         let refs = params.iter().map(Param::sql).collect::<Vec<_>>();
         let row = first(
@@ -254,7 +251,7 @@ impl SqlserverArchive {
         upper: i64,
     ) -> Result<Option<DataBatch>, Error> {
         let key = key_type(plan)?;
-        let (mut where_sql, mut params) = Self::predicate(plan)?;
+        let (mut where_sql, mut params) = self.predicate(plan)?;
         let k = q(&plan.primary_key);
         params.push(Param::Key(upper));
         where_sql.push_str(&format!(" AND {k}<=@P{}", params.len()));
@@ -341,6 +338,23 @@ impl SqlserverArchive {
             last_key: last_key.into(),
         }))
     }
+}
+
+/// The age (and optional equality) filter, with parameters numbered from `@P{first}`.
+pub(crate) fn retention(plan: &ArchivePlan, first: usize) -> (String, Vec<String>) {
+    let mut sql = format!(
+        "{} < CONVERT(datetime2(7), @P{first}, 121)",
+        q(&plan.policy.config.time_column)
+    );
+    let mut params = vec![plan.cutoff_utc.clone()];
+    if let (Some(col), Some(value)) = (
+        &plan.policy.config.equals_column,
+        &plan.policy.config.equals_value,
+    ) {
+        sql.push_str(&format!(" AND {}=@P{}", q(col), first + 1));
+        params.push(value.clone());
+    }
+    (sql, params)
 }
 
 pub fn key_type(plan: &ArchivePlan) -> Result<&str, Error> {

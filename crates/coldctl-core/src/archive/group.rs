@@ -1,4 +1,4 @@
-//! Explicit PostgreSQL/MySQL policy groups. All archives verify before child-first deletion.
+//! Explicit PostgreSQL/MySQL/SQL Server policy groups. All archives verify before child-first deletion.
 //! Progress remains in ordinary durable archive/deletion journals; retries use IDs.
 use super::{
     controls::{ExecutionControls, Shutdown},
@@ -64,9 +64,12 @@ pub(crate) async fn discover_order(
         .first()
         .ok_or(Error::Archive("empty policy group"))?;
     let source = sources::show(paths, &first.source)?;
-    if !matches!(source.connection.engine(), "mysql" | "postgres") {
+    if !matches!(
+        source.connection.engine(),
+        "mysql" | "postgres" | "sqlserver"
+    ) {
         return Err(Error::Archive(
-            "coordinated groups require MySQL or PostgreSQL",
+            "coordinated groups require PostgreSQL, MySQL or SQL Server",
         ));
     }
     let discovered = ConnectorSource::in_state(source.connection, paths)

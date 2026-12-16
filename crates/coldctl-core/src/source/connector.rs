@@ -136,7 +136,7 @@ pub async fn launch_pinned(
         return Err(Error::Archive(UNVERIFIED_DISABLED));
     }
     let engine = connection.engine();
-    let resolved = connection.resolve()?;
+    let resolved = resolve(connection).await?;
     let path = match std::env::var_os(connector_variable(engine)) {
         Some(path) => PathBuf::from(path),
         None => std::env::current_exe()
@@ -206,12 +206,33 @@ pub async fn launch_in_state(
         ));
     }
     client.retain_package_lease(selected.lease);
-    let resolved = connection.resolve()?;
+    let resolved = resolve(connection).await?;
     require_ca_support(&client, connection.engine(), &resolved)?;
     client
         .call::<_, ()>(Request::Configure(resolved), 15_000, false)
         .await?;
     Ok(client)
+}
+
+/// Secrets and sign-in tokens are resolved in the host only after the connector is trusted.
+async fn resolve(connection: &super::SourceConnection) -> Result<ResolvedConnection, Error> {
+    let mut resolved = connection.resolve()?;
+    if let Some(auth) = connection.sqlserver_auth() {
+        auth.check_login(&resolved.user, resolved.password.is_some())?;
+        // An access token is a bearer credential: never send it over an unencrypted session.
+        if auth.is_entra() && resolved.tls != super::config::TlsMode::Require {
+            return Err(Error::SourceConfiguration(
+                "Microsoft Entra ID sign-in requires TLS; remove sslmode=disable",
+            ));
+        }
+        resolved.sqlserver_login = super::sqlserver_auth::acquire(
+            auth,
+            &resolved.host,
+            &super::sqlserver_auth::Endpoints::from_env(),
+        )
+        .await?;
+    }
+    Ok(resolved)
 }
 
 fn require_ca_support(
@@ -228,6 +249,14 @@ fn require_ca_support(
     {
         return Err(Error::SourceConfiguration(
             "SQL Server --tls-ca-env must contain exactly one PEM certificate (the issuing root or intermediate CA)",
+        ));
+    }
+    if engine == "sqlserver"
+        && resolved.sqlserver_login.is_some()
+        && !client.hello.features.contains("sqlserver-login-v1")
+    {
+        return Err(Error::SourceConfiguration(
+            "SQL Server connector does not support Microsoft Entra ID or Windows sign-in; upgrade the connector",
         ));
     }
     if engine == "postgres"

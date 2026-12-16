@@ -153,8 +153,8 @@ How it compares with what teams usually do:
 ## What works today
 
 - **Databases:** PostgreSQL; MySQL 8.4 (InnoDB); MongoDB 8.0 replica sets (raw
-  BSON archives); SQL Server 2019/2022 and Azure SQL (no table groups or
-  recurring archives yet). Each engine is a separate signed connector. See
+  BSON archives); SQL Server 2019/2022 and Azure SQL, with SQL,
+  Microsoft Entra ID or Windows sign-in. Each engine is a separate signed connector. See
   [CONNECTORS.md](CONNECTORS.md).
 - **Destinations:** local directory, Amazon S3 and S3-compatible storage, Azure
   Blob Storage, Google Cloud Storage. See [SINKS.md](SINKS.md).

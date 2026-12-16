@@ -17,6 +17,15 @@ EXCEPTIONS = {
     ("RUSTSEC-2026-0542", "humantime", "2.4.0"): date(2027, 3, 31),
 }
 
+# Unsound advisories accepted only for exact versions whose unsound code path is
+# not compiled in, again with an expiry:
+# - rand 0.7.3: reached only through tiberius' Windows-only `winauth` dependency
+#   (SQL Server Windows sign-in). The advisory requires rand's optional `log`
+#   feature, which Cargo.lock does not enable for this version (no `log` edge).
+UNSOUND_EXCEPTIONS = {
+    ("RUSTSEC-2026-0097", "rand", "0.7.3"): date(2027, 3, 31),
+}
+
 def findings(report, today):
     errors = []
     if report["settings"]["ignore"]:
@@ -27,8 +36,9 @@ def findings(report, today):
         for item in items:
             advisory = item.get("advisory") or {}
             package = item["package"]
-            expires = EXCEPTIONS.get((advisory.get("id"), package["name"], package["version"]))
-            accepted = (kind == "unmaintained" and advisory.get("informational") == "unmaintained"
+            key = (advisory.get("id"), package["name"], package["version"])
+            expires = (EXCEPTIONS if kind == "unmaintained" else UNSOUND_EXCEPTIONS if kind == "unsound" else {}).get(key)
+            accepted = (kind in ("unmaintained", "unsound") and advisory.get("informational") == kind
                         and expires is not None and today <= expires)
             if not accepted:
                 errors.append(kind + ": " + package["name"] + " " + package["version"])

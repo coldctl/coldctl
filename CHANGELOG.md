@@ -9,14 +9,26 @@ section into the GitHub release notes.
 
 - **SQL Server sources.** `coldctl source add sqlserver` and the separate signed
   `coldctl-connector-sqlserver` support SQL Server 2019 and 2022 and Azure SQL
-  with SQL logins over verified TLS: test, discovery with foreign keys,
-  analysis, bounded archive export with resume and verification, and
-  read-back-verified restore into a separate database. Archives use manifest
-  format 5, which Archive Gateway serves. Table groups and recurring archives
-  are not available for SQL Server yet.
+  over verified TLS: test, discovery with foreign keys, analysis, bounded
+  archive export with resume and verification, and read-back-verified restore
+  into a separate database. Archives use manifest format 5, which Archive
+  Gateway serves.
+- **SQL Server sign-in.** `source add sqlserver --auth` adds Microsoft Entra ID
+  (service principal, managed identity, workload identity, Azure CLI, or an
+  access token from an environment variable) and, in the Windows connector,
+  Windows integrated and `DOMAIN\user` sign-in. Tokens are requested by coldctl
+  just before connecting and never stored.
+- **SQL Server table groups and recurring archives.** `archive group-run` with
+  `--select-children`, `group-delete`, recurring archives and recurring groups
+  work for SQL Server. Parent deletion locks parent keys exclusively and refuses
+  while any child row still references them, including through `CASCADE`.
+- **SQL Server live values and reclaim.** `--source-stability live-values`
+  defers changed rows at deletion instead of failing the batch. Deletion records
+  table and index sizes before and after, and `archive reclaim` compacts indexes
+  online with `REORGANIZE` within the given window.
 - **SQL Server verified deletion.** `archive delete` works for SQL Server
   archives: key-locked batches compared against the archive, refusing tables
-  with triggers or incoming foreign keys. It needs `VIEW DEFINITION` on the
+  with triggers, and incoming foreign keys outside a group. It needs `VIEW DEFINITION` on the
   database. See [DELETION.md](DELETION.md#sql-server). See
   [CONNECTORS.md](CONNECTORS.md#sql-server).
 

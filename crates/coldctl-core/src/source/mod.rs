@@ -5,6 +5,7 @@ pub mod mysql_types;
 pub mod postgres;
 pub mod postgres_archive;
 pub mod postgres_restore;
+pub mod sqlserver_auth;
 pub mod sqlserver_types;
 
 use crate::error::Error;

@@ -26,12 +26,17 @@ impl PostgresArchive {
             return Ok(());
         }
         let mut client = self.client.lock().await;
-        if client.pin.id != "postgres"
+        let feature = match client.pin.id.as_str() {
+            "postgres" => "postgres-live-values-v1",
+            "sqlserver" => "sqlserver-live-values-v1",
+            _ => "",
+        };
+        if feature.is_empty()
             || !plan.parent_selection.is_empty()
-            || !client.hello.features.contains("postgres-live-values-v1")
+            || !client.hello.features.contains(feature)
         {
             return Err(Error::Archive(
-                "live values require a capable PostgreSQL connector and single table",
+                "live values require a capable PostgreSQL or SQL Server connector and a single table",
             ));
         }
         client
@@ -53,6 +58,10 @@ impl PostgresArchive {
                 .hello
                 .features
                 .contains("postgres-parent-selection-v1")
+            && !client
+                .hello
+                .features
+                .contains("sqlserver-parent-selection-v1")
         {
             return Err(Error::Archive(
                 "connector does not support automatic parent-key selection",

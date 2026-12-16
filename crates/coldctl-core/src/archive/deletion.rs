@@ -62,10 +62,12 @@ async fn run_verified(
         .map_or("postgres", |p| p.id.as_str());
     let live = job.plan.live_values();
     if live
-        && (engine != "postgres" || require_empty_children || !job.plan.parent_selection.is_empty())
+        && (!matches!(engine, "postgres" | "sqlserver")
+            || require_empty_children
+            || !job.plan.parent_selection.is_empty())
     {
         return Err(Error::Archive(
-            "live deletion requires a single PostgreSQL table",
+            "live deletion requires a single PostgreSQL or SQL Server table",
         ));
     }
     if !matches!(engine, "postgres" | "mysql" | "mongodb" | "sqlserver") {
@@ -116,7 +118,10 @@ async fn run_verified(
     // recorded source identity and schema are checked by that connector per batch.
     crate::protection::admit(paths, &job.plan.policy.source)?;
     let mut client = launch_in_state(&source.connection, paths, None).await?;
-    if live && !client.hello.features.contains("postgres-live-values-v1") {
+    if live
+        && !client.hello.features.contains("postgres-live-values-v1")
+        && !client.hello.features.contains("sqlserver-live-values-v1")
+    {
         return Err(Error::Archive(
             "connector does not support live value-equivalent deletion",
         ));
@@ -135,6 +140,10 @@ async fn run_verified(
             .hello
             .features
             .contains("postgres-empty-children-delete-v1")
+        && !client
+            .hello
+            .features
+            .contains("sqlserver-empty-children-delete-v1")
     {
         return Err(Error::Archive(
             "connector does not support coordinated child guards",

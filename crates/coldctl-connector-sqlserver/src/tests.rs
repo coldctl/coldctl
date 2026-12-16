@@ -80,14 +80,14 @@ fn deletion_and_parent_selection_are_refused_with_distinct_errors() {
     }
 }
 
-fn suffix() -> u128 {
+pub(crate) fn suffix() -> u128 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
         .as_nanos()
 }
 
-async fn admin(variable: &str) -> (SourceConnection, Conn) {
+pub(crate) async fn admin(variable: &str) -> (SourceConnection, Conn) {
     let config = SourceConnection::from_sqlserver_url_env(variable.into()).unwrap();
     let conn = sqlserver::connect(&config.resolve().unwrap())
         .await
@@ -95,7 +95,7 @@ async fn admin(variable: &str) -> (SourceConnection, Conn) {
     (config, conn)
 }
 
-async fn run(conn: &mut Conn, sql: &str) {
+pub(crate) async fn run(conn: &mut Conn, sql: &str) {
     conn.simple_query(sql)
         .await
         .unwrap()
@@ -104,14 +104,14 @@ async fn run(conn: &mut Conn, sql: &str) {
         .unwrap();
 }
 
-async fn scalar(conn: &mut Conn, sql: &str) -> i64 {
+pub(crate) async fn scalar(conn: &mut Conn, sql: &str) -> i64 {
     rows(conn, sql, &[]).await.unwrap()[0]
         .try_get::<i64, _>(0)
         .unwrap()
         .unwrap()
 }
 
-fn run_options(max: Option<u64>) -> executor::RunOptions {
+pub(crate) fn run_options(max: Option<u64>) -> executor::RunOptions {
     executor::RunOptions {
         source_stability: planner::SourceStability::QuiescentCopy,
         allow_repeat: false,
@@ -580,7 +580,7 @@ async fn sqlserver_scans_signed_key_extremes_and_rejects_unqualified_tables() {
     run(&mut admin, &format!("DROP TABLE {wide_table}")).await;
 }
 
-fn delete_options(max_batches: Option<u64>) -> coldctl_core::archive::deletion::Options {
+pub(crate) fn delete_options(max_batches: Option<u64>) -> coldctl_core::archive::deletion::Options {
     coldctl_core::archive::deletion::Options {
         confirm_delete: true,
         confirm_original_source: true,
