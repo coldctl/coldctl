@@ -15,6 +15,8 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 COMPONENTS = ('coldctl', 'coldctl-connector-postgres', 'coldctl-connector-mysql', 'coldctl-connector-mongodb', 'coldctl-connector-sqlserver')
+# Every component except the base agent is a signed native connector package.
+CONNECTORS = tuple(c for c in COMPONENTS if c != 'coldctl')
 PLATFORMS = {'x86_64-pc-windows-msvc': ('windows-x64', '.zip'), 'x86_64-unknown-linux-gnu': ('linux-x64', '.tar.gz')}
 NAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,255}\Z')
 TAG = re.compile(r'v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-(?:alpha|beta|rc)\.[1-9][0-9]*)?\Z')
@@ -112,8 +114,8 @@ def prepare(args):
     with tempfile.TemporaryDirectory() as temporary:
         work = Path(temporary)
         catalogs = [p.parent for p in args.artifacts.rglob('catalog.json')]
-        if len(catalogs) != 6:
-            raise ValueError('Expected three native connectors for both platforms')
+        if len(catalogs) != len(CONNECTORS) * len(PLATFORMS):
+            raise ValueError(f'Expected {len(CONNECTORS)} native connectors for each of {len(PLATFORMS)} platforms')
         if args.previous:
             previous = work / 'previous'
             extract_bundle(args.previous, previous)
@@ -168,7 +170,7 @@ def smoke_registry(out, release_version, root, signed, work):
     subprocess.run([*command, 'init'], check=True, timeout=60)
     subprocess.run([*command, 'connector', 'registry', '--url', str(signed),
                     '--root', str(root), '--root-sha256', digest(root)], check=True, timeout=60)
-    for engine in ('postgres', 'mysql', 'mongodb', 'sqlserver'):
+    for engine in (c.removeprefix('coldctl-connector-') for c in CONNECTORS):
         subprocess.run([*command, 'connector', 'install', engine, '--version', release_version,
                         '--file', str(signed)], check=True, timeout=300)
     subprocess.run([*command, 'connector', 'doctor'], check=True, timeout=60)
