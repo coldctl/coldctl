@@ -7,7 +7,7 @@ use coldctl_core::{
     error::Error,
     source::{
         Column, ConnectionInfo, Discovery, ForeignKey, Index, Relationships, Table,
-        config::{ResolvedConnection, TlsMode},
+        config::{ResolvedConnection, SqlserverLogin, TlsMode},
         sqlserver_types::{self, Family},
     },
 };
@@ -27,6 +27,9 @@ pub fn bad() -> Error {
     )
 }
 
+#[cfg(not(windows))]
+pub const WINDOWS_ONLY: &str =
+    "Windows sign-in is available only in the Windows SQL Server connector";
 pub const CONNECTION_FAILED: &str = "SQL Server connection failed";
 pub const TLS_FAILED: &str = "SQL Server TLS handshake or certificate validation failed";
 pub const UNAVAILABLE: &str = "SQL Server connection failed: database temporarily unavailable";
@@ -95,16 +98,30 @@ fn ca_file(pem: &str) -> Result<tempfile::NamedTempFile, Error> {
     Ok(file)
 }
 
+fn auth(c: &ResolvedConnection) -> Result<AuthMethod, Error> {
+    Ok(match &c.sqlserver_login {
+        None => AuthMethod::sql_server(&c.user, c.password.as_deref().unwrap_or("")),
+        Some(SqlserverLogin::AccessToken(token)) => AuthMethod::aad_token(token),
+        #[cfg(windows)]
+        Some(SqlserverLogin::WindowsIntegrated) => AuthMethod::Integrated,
+        #[cfg(windows)]
+        Some(SqlserverLogin::Windows) => {
+            AuthMethod::windows(&c.user, c.password.as_deref().unwrap_or(""))
+        }
+        #[cfg(not(windows))]
+        Some(SqlserverLogin::WindowsIntegrated | SqlserverLogin::Windows) => {
+            return Err(Error::SourceConfiguration(WINDOWS_ONLY));
+        }
+    })
+}
+
 pub async fn connect(c: &ResolvedConnection) -> Result<Conn, Error> {
     let mut config = Config::new();
     config.host(&c.host);
     config.port(c.port);
     config.database(&c.database);
     config.application_name("coldctl");
-    config.authentication(AuthMethod::sql_server(
-        &c.user,
-        c.password.as_deref().unwrap_or(""),
-    ));
+    config.authentication(auth(c)?);
     // Keep the CA file alive until the TLS handshake (and any redirect) is complete.
     let _ca = match (&c.tls, &c.ca_pem) {
         (TlsMode::Require, Some(pem)) => {

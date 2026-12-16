@@ -162,7 +162,9 @@ pub(crate) async fn capture(
     before: bool,
     first: bool,
 ) -> Result<(), Error> {
-    if !client.hello.features.contains("postgres-outcomes-v1") {
+    if !client.hello.features.contains("postgres-outcomes-v1")
+        && !client.hello.features.contains("sqlserver-outcomes-v1")
+    {
         return Ok(());
     }
     let mut e = evidence(paths, id)?;
@@ -200,14 +202,21 @@ pub async fn reclaim(
     }
     let journal = checkpoint::load(paths, id)?;
     let source = sources::show(paths, &job.plan.policy.source)?;
-    if source.id != journal.source_id || source.connection.engine() != "postgres" {
-        return Err(Error::Archive("original PostgreSQL source required"));
+    let feature = match source.connection.engine() {
+        "postgres" => "postgres-outcomes-v1",
+        "sqlserver" => "sqlserver-outcomes-v1",
+        _ => "",
+    };
+    if source.id != journal.source_id || feature.is_empty() {
+        return Err(Error::Archive(
+            "original PostgreSQL or SQL Server source required",
+        ));
     }
     crate::protection::admit(paths, &job.plan.policy.source)?;
     let mut client = launch_in_state(&source.connection, paths, None).await?;
-    if !client.hello.features.contains("postgres-outcomes-v1") {
+    if !client.hello.features.contains(feature) {
         return Err(Error::Archive(
-            "connector does not support PostgreSQL outcomes",
+            "connector does not support outcomes and reclamation",
         ));
     }
     let mut e = evidence(paths, id)?;
@@ -216,7 +225,7 @@ pub async fn reclaim(
         .is_some_and(|s| s == "running" || s.ends_with("inspect_required"))
     {
         return Err(Error::Archive(
-            "previous reclaim was interrupted; inspect PostgreSQL and use archive reclaim-acknowledge before retrying",
+            "previous reclaim was interrupted; inspect the source database and use archive reclaim-acknowledge before retrying",
         ));
     }
     let deadline = options.remaining_ms(crate::protection::now_ms())?;

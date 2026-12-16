@@ -13,7 +13,7 @@ pub struct SchedulerArgs {
 }
 #[derive(Subcommand)]
 pub enum Command {
-    /// Recurring coordinated PostgreSQL/MySQL parent-child archival and verified deletion.
+    /// Recurring coordinated PostgreSQL/MySQL/SQL Server parent-child archival and verified deletion.
     Group {
         #[command(subcommand)]
         command: GroupCommand,
@@ -72,7 +72,7 @@ pub enum Command {
 pub enum RecurringCommand {
     /// Authorize repeated archive/verify/delete cycles until stopped.
     Create {
-        /// Existing retention policy using PostgreSQL/MySQL/MongoDB and an S3 or Azure Blob destination.
+        /// Existing retention policy using PostgreSQL/MySQL/MongoDB/SQL Server and an S3, Azure Blob or GCS destination.
         policy: String,
         /// Delay after completed deletion before the next cycle (60..31536000 seconds).
         #[arg(long)]

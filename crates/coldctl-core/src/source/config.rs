@@ -2,6 +2,8 @@ use crate::error::Error;
 use percent_encoding::percent_decode_str;
 use serde::{Deserialize, Serialize};
 
+pub use super::sqlserver_auth::{SqlserverAuth, SqlserverLogin};
+
 /// Persisted configuration contains only public fields or environment variable names.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
@@ -55,11 +57,15 @@ pub enum SourceConnection {
         password_env: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         ca_env: Option<String>,
+        #[serde(default, skip_serializing_if = "SqlserverAuth::is_sql")]
+        auth: SqlserverAuth,
     },
     SqlserverUrlEnv {
         variable: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         ca_env: Option<String>,
+        #[serde(default, skip_serializing_if = "SqlserverAuth::is_sql")]
+        auth: SqlserverAuth,
     },
     UrlEnv {
         variable: String,
@@ -87,6 +93,9 @@ pub struct ResolvedConnection {
     pub password: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ca_pem: Option<String>,
+    /// SQL Server only: a non-SQL login. Absent means SQL authentication.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sqlserver_login: Option<SqlserverLogin>,
 }
 
 pub fn validate_name(name: &str) -> Result<(), Error> {
@@ -103,7 +112,7 @@ pub fn validate_name(name: &str) -> Result<(), Error> {
     Ok(())
 }
 
-fn validate_env(variable: &str) -> Result<(), Error> {
+pub(crate) fn validate_env(variable: &str) -> Result<(), Error> {
     if variable.is_empty()
         || variable.len() > 128
         || !variable
@@ -118,7 +127,7 @@ fn validate_env(variable: &str) -> Result<(), Error> {
     Ok(())
 }
 
-fn validate_field(value: &str) -> Result<(), Error> {
+pub(crate) fn validate_field(value: &str) -> Result<(), Error> {
     if value.is_empty() || value.chars().any(char::is_control) {
         return Err(Error::SourceConfiguration(
             "host, database, and user must be nonempty and contain no control characters",
@@ -161,8 +170,12 @@ fn parse_url(value: &str, allow_password: bool, engine: &str) -> Result<Resolved
     };
     let user = decode(url.username())?;
     let database = decode(url.path().strip_prefix('/').unwrap_or(url.path()))?;
-    for field in [&host, &user, &database] {
+    for field in [&host, &database] {
         validate_field(field)?;
+    }
+    // SQL Server Entra ID and integrated logins carry no user; validate() checks it per method.
+    if engine != "sqlserver" || !user.is_empty() {
+        validate_field(&user)?;
     }
     if host.contains(',') || database.contains('/') {
         return Err(Error::SourceConfiguration(
@@ -207,11 +220,21 @@ fn parse_url(value: &str, allow_password: bool, engine: &str) -> Result<Resolved
         tls,
         ca_pem: None,
         password: url.password().map(decode).transpose()?,
+        sqlserver_login: None,
     })
 }
 
 impl SourceConnection {
     pub fn from_url(url: &str, password_env: Option<String>) -> Result<Self, Error> {
+        Self::from_url_with_auth(url, password_env, SqlserverAuth::Sql)
+    }
+
+    /// `auth` must be SQL for engines other than SQL Server.
+    pub fn from_url_with_auth(
+        url: &str,
+        password_env: Option<String>,
+        auth: SqlserverAuth,
+    ) -> Result<Self, Error> {
         let engine = if url.starts_with("mongodb://") {
             "mongodb"
         } else if url.starts_with("mysql://") {
@@ -222,6 +245,11 @@ impl SourceConnection {
             "postgres"
         };
         let parsed = parse_url(url, false, engine)?;
+        if engine != "sqlserver" && !auth.is_sql() {
+            return Err(Error::SourceConfiguration(
+                "--auth applies only to SQL Server sources",
+            ));
+        }
         if engine == "mongodb" {
             let connection = Self::Mongodb {
                 host: parsed.host,
@@ -244,6 +272,7 @@ impl SourceConnection {
                 tls: parsed.tls,
                 password_env,
                 ca_env: None,
+                auth,
             };
             connection.validate()?;
             return Ok(connection);
@@ -290,6 +319,12 @@ impl SourceConnection {
         }
         Ok(self)
     }
+    pub fn sqlserver_auth(&self) -> Option<&SqlserverAuth> {
+        match self {
+            Self::Sqlserver { auth, .. } | Self::SqlserverUrlEnv { auth, .. } => Some(auth),
+            _ => None,
+        }
+    }
     pub fn engine(&self) -> &'static str {
         match self {
             Self::Mysql { .. } | Self::MysqlUrlEnv { .. } => "mysql",
@@ -307,11 +342,20 @@ impl SourceConnection {
     }
 
     pub fn from_sqlserver_url_env(variable: String) -> Result<Self, Error> {
-        validate_env(&variable)?;
-        Ok(Self::SqlserverUrlEnv {
+        Self::from_sqlserver_url_env_with_auth(variable, SqlserverAuth::Sql)
+    }
+
+    pub fn from_sqlserver_url_env_with_auth(
+        variable: String,
+        auth: SqlserverAuth,
+    ) -> Result<Self, Error> {
+        let connection = Self::SqlserverUrlEnv {
             variable,
             ca_env: None,
-        })
+            auth,
+        };
+        connection.validate()?;
+        Ok(connection)
     }
 
     pub fn from_mongodb_url_env(variable: String) -> Result<Self, Error> {
@@ -361,8 +405,37 @@ impl SourceConnection {
         match self {
             Self::MongodbUrlEnv { variable, .. }
             | Self::UrlEnv { variable, .. }
-            | Self::MysqlUrlEnv { variable, .. }
-            | Self::SqlserverUrlEnv { variable, .. } => validate_env(variable),
+            | Self::MysqlUrlEnv { variable, .. } => validate_env(variable),
+            Self::SqlserverUrlEnv { variable, auth, .. } => {
+                validate_env(variable)?;
+                auth.validate(None, None)
+            }
+            Self::Sqlserver {
+                host,
+                port,
+                database,
+                user,
+                password_env,
+                auth,
+                ..
+            } => {
+                for field in [host, database] {
+                    validate_field(field)?;
+                }
+                if *port == 0 {
+                    return Err(Error::SourceConfiguration(
+                        "port must be between 1 and 65535",
+                    ));
+                }
+                if let Some(variable) = password_env {
+                    validate_env(variable)?;
+                }
+                auth.validate(Some(user), Some(password_env.is_some()))?;
+                if !user.is_empty() {
+                    validate_field(user)?;
+                }
+                Ok(())
+            }
             Self::Mongodb {
                 host,
                 port,
@@ -373,14 +446,6 @@ impl SourceConnection {
                 ca_env: _,
             }
             | Self::Mysql {
-                host,
-                port,
-                database,
-                user,
-                password_env,
-                ..
-            }
-            | Self::Sqlserver {
                 host,
                 port,
                 database,
@@ -469,6 +534,7 @@ impl SourceConnection {
                 tls: *tls,
                 ca_pem: None,
                 password: password_env.as_deref().map(environment).transpose()?,
+                sqlserver_login: None,
             }),
         }?;
         if let Self::Postgres {

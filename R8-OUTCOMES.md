@@ -1,5 +1,9 @@
 # R8: PostgreSQL outcomes and bounded reclamation
 
+SQL Server sources record the same before/after observations and use an online
+`REORGANIZE` for `archive reclaim`; see [CONNECTORS.md](CONNECTORS.md#sql-server).
+This document describes PostgreSQL.
+
 Target: local/self-hosted PostgreSQL 16+ first. Managed-cloud disk checks and provider
 qualification remain separate. Reclamation is explicit; recurring deletion never
 automatically launches maintenance.

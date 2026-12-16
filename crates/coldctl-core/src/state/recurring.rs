@@ -93,11 +93,13 @@ pub fn create(
     }
     let s = super::sources::show(paths, &p.source)?;
     let d = super::destinations::show(paths, &p.destination)?;
-    if !matches!(s.source_type.as_str(), "postgres" | "mysql" | "mongodb")
-        || !matches!(d.destination_type.as_str(), "s3" | "azure" | "gcs")
+    if !matches!(
+        s.source_type.as_str(),
+        "postgres" | "mysql" | "mongodb" | "sqlserver"
+    ) || !matches!(d.destination_type.as_str(), "s3" | "azure" | "gcs")
     {
         return Err(Error::Archive(
-            "recurring supports PostgreSQL, MySQL or MongoDB to S3, Azure Blob or Google Cloud Storage",
+            "recurring supports PostgreSQL, MySQL, MongoDB or SQL Server to S3, Azure Blob or Google Cloud Storage",
         ));
     }
     if matches!(s.source_type.as_str(), "mysql" | "mongodb")
@@ -105,6 +107,17 @@ pub fn create(
     {
         return Err(Error::Archive(
             "MySQL and MongoDB recurring require a quiescent source for each complete cycle",
+        ));
+    }
+    // SQL Server deletion fails closed on changed rows unless live values defer them.
+    if s.source_type == "sqlserver"
+        && !matches!(
+            options.source_stability,
+            SourceStability::QuiescentCopy | SourceStability::LiveValues
+        )
+    {
+        return Err(Error::Archive(
+            "SQL Server recurring requires quiescent-copy or live-values for each complete cycle",
         ));
     }
     ensure_prior_deleted(paths, &p.id)?;
@@ -259,8 +272,14 @@ pub(crate) fn guard_plan(
         }
     }
     // Queue timestamps remain UTC RFC3339. MySQL binds a DATETIME literal in a
-    // UTC session, matching its native planner (no RFC3339 timezone suffix).
-    plan.cutoff_utc = if super::sources::show(paths, &plan.policy.source)?.source_type == "mysql" {
+    // UTC session, and SQL Server converts style 121; both match their native
+    // planners (no RFC3339 timezone suffix).
+    plan.cutoff_utc = if matches!(
+        super::sources::show(paths, &plan.policy.source)?
+            .source_type
+            .as_str(),
+        "mysql" | "sqlserver"
+    ) {
         cutoff
             .strip_suffix('Z')
             .ok_or(Error::Archive("invalid recurring UTC cutoff"))?

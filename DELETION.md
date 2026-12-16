@@ -42,7 +42,7 @@ InnoDB metadata while holding a write-compatible metadata lock on the parent;
 unreadable metadata fails closed and requires appropriate PROCESS privileges.
 Foreign key checks must remain enabled. Archive-only remains available, but
 explicit coordinated deletion is described below. Relationship
-discovery applies to MySQL and PostgreSQL; rebuild the CLI and matching connector
+discovery applies to MySQL, PostgreSQL and SQL Server; rebuild the CLI and matching connector
 together when upgrading from a development build.
 
 ## SQL Server
@@ -61,9 +61,16 @@ after the `DELETE`, before `COMMIT`.
 
 SQL Server hides triggers and foreign keys from logins that cannot see their
 definitions, so deletion requires `VIEW DEFINITION` on the database in addition to
-`SELECT` and `DELETE` on the table, and fails closed without it. Coordinated
-parent-child groups are not available for SQL Server; archive children with
-their own policies and delete them before removing the parent's foreign keys.
+`SELECT` and `DELETE` on the table, and fails closed without it. Tables with
+incoming foreign keys are deleted only as parents of a coordinated group (below).
+
+**Live values.** With `--source-stability live-values`, a SQL Server deletion batch
+locks its archived keys, then compares every locked row with the archive and
+re-evaluates the retention filter on it. Rows that changed or are no longer
+eligible are deferred rather than deleted, and the batch continues; missing rows
+count as absent. The rows stay locked until `COMMIT`, so a deferral cannot race
+an update. Live values need `DELETE` on the table and `VIEW DEFINITION` already at
+export, and refuse tables with triggers or any incoming foreign key.
 
 ## Coordinated MySQL and PostgreSQL policies
 
@@ -86,7 +93,7 @@ metadata. Any remaining reference blocks deletion: CASCADE and SET NULL must
 never remove or alter unarchived children. Ordinary `archive delete` retains its
 blanket incoming-FK refusal.
 
-Groups support 2 to 32 distinct MySQL or PostgreSQL tables on one source. Cycles, self references,
+Groups support 2 to 32 distinct MySQL, PostgreSQL or SQL Server tables on one source. Cycles, self references,
 missing visible child tables and incomplete/imported jobs are rejected. Hidden
 metadata or unreadable child tables fail closed in the connector. Foreign key
 enforcement must remain enabled for concurrent application writers.
@@ -124,6 +131,18 @@ TEMP privilege on the database. Foreign-key columns must have identical built-in
 types, modifiers and collations, with built-in equality. Groups still require a
 single integer primary key on each member, ordinary non-partitioned tables and
 source quiescence. Cycles, inheritance, RLS and user-triggered deletion are rejected.
+
+SQL Server supports the same group commands, automatic child selection and
+recurring cycles. Selection writes each archived parent tuple into an indexed
+session temporary table (`#coldctl_sel_N`) created from the child's own columns,
+so types and collations match; no permission beyond the normal read access is
+needed, and nothing persistent is created. Parent deletion takes exclusive row
+locks (`XLOCK`) on the batch's parent keys, so a concurrent child insert or update
+that would reference them waits on its foreign key check until the batch commits,
+also under read committed snapshot. It then counts every incoming foreign key in
+`sys.foreign_keys` against the visible ones and reads each child table with
+locking reads (`READCOMMITTEDLOCK`); any remaining reference, including through
+`CASCADE` or `SET NULL`, rolls the batch back before `DELETE`.
 
 PostgreSQL parent deletion uses READ COMMITTED, locks the selected parent rows
 FOR UPDATE, and checks every incoming FK under metadata guards before DELETE.

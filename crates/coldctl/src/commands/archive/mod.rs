@@ -59,7 +59,7 @@ pub enum Command {
         #[arg(long)]
         after_end_unix_ms: u64,
     },
-    /// Archive and verify explicit PostgreSQL/MySQL table policies as a group. Never deletes.
+    /// Archive and verify explicit PostgreSQL/MySQL/SQL Server table policies as a group. Never deletes.
     GroupRun {
         #[arg(long, required=true, num_args=2..=32)]
         policies: Vec<String>,

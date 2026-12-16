@@ -71,19 +71,47 @@ restore. See the [online documentation](https://www.coldctl.com/docs) for setup,
 SQL Server 2019 and 2022 (any edition) and Azure SQL Database or Managed Instance
 are supported by the separate `coldctl-connector-sqlserver` executable. It covers
 `source test`, `source discover` (including foreign keys), `analyze`, bounded
-archive export, resume and verification, and transactional restore into a
-separate database, and single-table verified source deletion
-([DELETION.md](DELETION.md#sql-server)). Coordinated table groups and recurring
-archives are not available for SQL Server yet and are refused. Run
-`coldctl init` to upgrade existing state before adding SQL Server sources.
+archive export, resume and verification, transactional restore into a separate
+database, verified source deletion ([DELETION.md](DELETION.md#sql-server)),
+coordinated table groups with automatic child selection, recurring archives and
+recurring groups ([SCHEDULER.md](SCHEDULER.md)), live-values archive and deletion,
+and size observations with online reclaim (`archive outcomes`, `archive reclaim`).
+Run `coldctl init` to upgrade existing state before adding SQL Server sources.
 
 ```bash
 coldctl source add sqlserver --name sales --url 'sqlserver://coldctl_reader@db.example.com:1433/sales' --password-env MSSQL_PASSWORD
 coldctl source test sales
 ```
 
-- **Authentication:** SQL logins only. Windows, Kerberos and Microsoft Entra ID
-  authentication are not supported. Azure SQL gateway redirects are followed.
+- **Sign-in:** `--auth` selects the method (default `sql`). Azure SQL gateway
+  redirects are followed. Secrets are referenced by environment variable name and
+  never stored; Microsoft Entra ID tokens are requested by coldctl itself just
+  before it connects and handed to the connector over its private pipe.
+
+  | `--auth` | Credentials | Notes |
+  |---|---|---|
+  | `sql` | user in the URL, `--password-env` | SQL Server login |
+  | `entra-service-principal` | `--tenant-id`, `--client-id`, `--client-secret-env` | Entra ID application with a client secret |
+  | `entra-managed-identity` | optional `--client-id` | Azure VM, App Service, Functions or Container Apps identity; `--client-id` picks a user-assigned identity |
+  | `entra-workload-identity` | `AZURE_FEDERATED_TOKEN_FILE`; tenant and client from `--tenant-id`/`--client-id` or `AZURE_TENANT_ID`/`AZURE_CLIENT_ID` | for example AKS workload identity |
+  | `entra-azure-cli` | the account signed in with `az login` | interactive and development use |
+  | `entra-access-token` | `--access-token-env` | a token you obtained for `https://database.windows.net/` |
+  | `windows-integrated` | the current Windows account (Kerberos or NTLM) | Windows connector only |
+  | `windows` | `DOMAIN\user` in the URL (`DOMAIN%5Cuser`), `--password-env` | Windows connector only |
+
+  Entra ID and integrated sign-in take a URL without a user, and Entra ID requires
+  TLS. The database user must exist for the identity, for example
+  `CREATE USER [app-name] FROM EXTERNAL PROVIDER`. Tokens are valid for about an
+  hour; each connector process signs in once, so start very long jobs with SQL or
+  managed identity sign-in, or resume them. US Government and China cloud server
+  names get their own token audience, and `AZURE_AUTHORITY_HOST` overrides the
+  sign-in host.
+
+  ```bash
+  coldctl source add sqlserver --name sales --url 'sqlserver://myserver.database.windows.net/sales' --auth entra-managed-identity
+  coldctl source add sqlserver --name sales --url 'sqlserver://myserver.database.windows.net/sales' \
+    --auth entra-service-principal --tenant-id TENANT_GUID --client-id APP_GUID --client-secret-env SQL_APP_SECRET
+  ```
 - **TLS:** required by default, with the server certificate and host name
   verified against the system trust store. `--tls-ca-env` adds one PEM
   certificate (the issuing root or intermediate); bundles with more than one
@@ -115,6 +143,25 @@ coldctl source test sales
   (`sys.dm_db_stats_histogram`) on the time column; no rows are scanned. Without
   statistics on that column, or without `SELECT` on it, the older share is
   reported as unknown.
+- **Groups:** `archive group-run` and `group-delete` (and recurring groups) work as for
+  MySQL and PostgreSQL. Child selection uses session temporary tables and needs no
+  extra permission. Group deletion needs `SELECT` and `DELETE` on every member plus
+  `VIEW DEFINITION`; see [DELETION.md](DELETION.md#sql-server).
+- **Recurring:** requires `--source-stability quiescent-copy` or `live-values`,
+  and an S3, Azure Blob or Google Cloud Storage destination.
+- **Live values:** `--source-stability live-values` archives a single table that may
+  keep changing; deletion defers rows that changed or are no longer eligible. It
+  needs `DELETE` on the table and `VIEW DEFINITION`, and refuses triggers and
+  incoming foreign keys.
+- **Outcomes and reclaim:** deletion records reserved table and index bytes before
+  and after (`archive outcomes`), plus free space inside data pages when the login
+  has `VIEW DATABASE STATE`. `archive reclaim` runs
+  `ALTER INDEX ... REORGANIZE WITH (LOB_COMPACTION = ON)` one index at a time within
+  the given window. It is online on every edition, keeps completed work if stopped,
+  needs `ALTER` on the table, and makes space reusable inside the database; data
+  files are never shrunk. Heap tables are refused. If the window ends while an
+  index is being reorganized, the result is `window_expired_inspect_required`:
+  check `sys.dm_exec_requests` before acknowledging.
 - **Azure SQL serverless:** a database resuming from auto-pause briefly refuses
   connections. coldctl reports this as a retryable connectivity failure; rerun the
   same command once it is online. Batches already committed are kept.

@@ -429,6 +429,7 @@ mod tests {
             tls: TlsMode::Disable,
             password: Some("secret-value".into()),
             ca_pem: None,
+            sqlserver_login: None,
         };
         let cmd = command(&c, "\"public\".\"events\"", 2);
         let args: Vec<_> = cmd

@@ -84,8 +84,10 @@ pub async fn preflight_live(paths: &StatePaths, name: &str) -> Result<(), Error>
     crate::state::deletion::require_live_schema(paths)?;
     let policy = store::policy_show(paths, name)?;
     let source = sources::show(paths, &policy.source)?;
-    if source.connection.engine() != "postgres" {
-        return Err(Error::Archive("live values require PostgreSQL"));
+    if !matches!(source.connection.engine(), "postgres" | "sqlserver") {
+        return Err(Error::Archive(
+            "live values require PostgreSQL or SQL Server",
+        ));
     }
     let destination = destinations::show(paths, &policy.destination)?;
     let reader = ConnectorArchive::connect_in_state(source.connection, paths, None).await?;
