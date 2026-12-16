@@ -3,7 +3,7 @@
 User-facing changes in each release. The release workflow copies the matching
 section into the GitHub release notes.
 
-## Unreleased
+## v0.1.5
 
 ### New
 
@@ -28,9 +28,9 @@ section into the GitHub release notes.
   online with `REORGANIZE` within the given window.
 - **SQL Server verified deletion.** `archive delete` works for SQL Server
   archives: key-locked batches compared against the archive, refusing tables
-  with triggers, and incoming foreign keys outside a group. It needs `VIEW DEFINITION` on the
-  database. See [DELETION.md](DELETION.md#sql-server). See
-  [CONNECTORS.md](CONNECTORS.md#sql-server).
+  with triggers, and tables with incoming foreign keys outside a group. It needs
+  `VIEW DEFINITION` on the database. See [DELETION.md](DELETION.md#sql-server)
+  and [CONNECTORS.md](CONNECTORS.md#sql-server).
 
 ### Changed
 

@@ -6,9 +6,10 @@ signed and published. Users installing coldctl should start with the
 
 ## What ships
 
-The base agent (`coldctl`) and the PostgreSQL, MySQL and MongoDB connectors
-(`coldctl-connector-postgres`, `coldctl-connector-mysql`,
-`coldctl-connector-mongodb`) ship as separate packages.
+The base agent (`coldctl`) and the PostgreSQL, MySQL, MongoDB and SQL Server
+connectors (`coldctl-connector-postgres`, `coldctl-connector-mysql`,
+`coldctl-connector-mongodb`, `coldctl-connector-sqlserver`) ship as separate
+packages.
 
 Supported package targets:
 
