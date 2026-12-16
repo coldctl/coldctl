@@ -27,6 +27,7 @@ pub fn bad() -> Error {
     )
 }
 
+#[cfg(not(windows))]
 pub const WINDOWS_ONLY: &str =
     "Windows sign-in is available only in the Windows SQL Server connector";
 pub const CONNECTION_FAILED: &str = "SQL Server connection failed";
