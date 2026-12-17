@@ -50,6 +50,7 @@ def main():
     parser.add_argument("--binary", type=Path, required=True)
     parser.add_argument("--target", choices=["x86_64-pc-windows-msvc", "x86_64-unknown-linux-gnu", "aarch64-apple-darwin"], required=True)
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--client-dir", type=Path, help="Oracle Instant Client files (Oracle connector only)")
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[1]
     binary = args.binary.resolve(strict=True)
@@ -62,12 +63,22 @@ def main():
     # Cargo.lock is the complete resolved dependency inventory, not an SBOM/license attestation.
     inventory = {"format": "cargo-lock", "contents": (root / "Cargo.lock").read_text(encoding="utf-8")}
     files = []
-    for name, data in [(entrypoint, binary.read_bytes()), ("LICENSE", (root / "LICENSE").read_bytes()), ("config-schema.json", json.dumps(schema).encode()), ("dependencies.json", json.dumps(inventory).encode())]:
+    payload = [(entrypoint, binary.read_bytes()), ("LICENSE", (root / "LICENSE").read_bytes()), ("config-schema.json", json.dumps(schema).encode()), ("dependencies.json", json.dumps(inventory).encode())]
+    oracle = identity["connector"]["id"] == "oracle"
+    if oracle != (args.client_dir is not None):
+        raise SystemExit("--client-dir is required for, and only for, the Oracle connector")
+    if oracle:
+        # Signed like every other file; installed under instantclient/ next to the executable.
+        for file in sorted(args.client_dir.iterdir()):
+            if not file.is_file() or file.is_symlink():
+                raise SystemExit("Instant Client inputs must be regular files")
+            payload.append(("instantclient/" + file.name, file.read_bytes()))
+    for name, data in payload:
         digest = hashlib.sha256(data).hexdigest()
-        target = digest + "-" + name
+        target = digest + "-" + name.replace("/", "-")
         (args.out / target).write_bytes(data)
         files.append({"name": name, "target": target, "length": len(data), "sha256": digest})
-    package = {"hello": identity, "platform": args.target, "agent": ">=0.1.1, <0.2.0", "entrypoint": entrypoint, "files": files, "requirements": [("Mozilla roots or supplied PEM CA" if identity["connector"]["id"] == "mongodb" else "OS certificate trust store"), identity["connector"]["id"] + " server qualification as documented by Coldctl"]}
+    package = {"hello": identity, "platform": args.target, "agent": ">=0.1.1, <0.2.0", "entrypoint": entrypoint, "files": files, "requirements": [("Mozilla roots or supplied PEM CA" if identity["connector"]["id"] == "mongodb" else "OS certificate trust store"), identity["connector"]["id"] + " server qualification as documented by Coldctl"] + (["Oracle Instant Client " + "Basic Light, bundled under the Oracle Free Distribution terms (instantclient/BASIC_LITE_LICENSE)", "Linux: system libaio; Windows: Microsoft Visual C++ runtime"] if oracle else [])}
     (args.out / "catalog.json").write_text(json.dumps({"format": 1, "packages": [package], "revoked": []}, indent=2) + "\n", encoding="utf-8")
     print("Unsigned targets prepared. Merge the catalog with existing releases, then sign with the approved TUF keys.")
 

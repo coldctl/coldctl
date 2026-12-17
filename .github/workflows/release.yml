@@ -58,12 +58,17 @@ jobs:
       - run: python scripts/package.py --target ${{ matrix.target }} --component coldctl-connector-mysql --require-clean
       - run: python scripts/package.py --target ${{ matrix.target }} --component coldctl-connector-mongodb --require-clean
       - run: python scripts/package.py --target ${{ matrix.target }} --component coldctl-connector-sqlserver --require-clean
+      # Pinned Oracle Instant Client, checksum-verified, outside the checkout so it stays clean.
+      - run: python scripts/oracle_client.py --target ${{ matrix.target }} --out "${{ runner.temp }}/oracle-client"
+      - run: python scripts/package.py --target ${{ matrix.target }} --component coldctl-connector-oracle --client-dir "${{ runner.temp }}/oracle-client" --require-clean
       - shell: bash
         run: |
-          for engine in postgres mysql mongodb sqlserver; do
+          for engine in postgres mysql mongodb sqlserver oracle; do
             binary="target/${{ matrix.target }}/release/coldctl-connector-$engine"
             if [[ "$RUNNER_OS" == "Windows" ]]; then binary="$binary.exe"; fi
-            python scripts/connector_targets.py --binary "$binary" --target "${{ matrix.target }}" --out "target/unsigned-connector-targets/$engine"
+            client=()
+            if [[ "$engine" == oracle ]]; then client=(--client-dir "${{ runner.temp }}/oracle-client"); fi
+            python scripts/connector_targets.py --binary "$binary" --target "${{ matrix.target }}" --out "target/unsigned-connector-targets/$engine" "${client[@]}"
           done
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:

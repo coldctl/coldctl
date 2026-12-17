@@ -39,6 +39,17 @@ jobs:
           for component in coldctl coldctl-connector-postgres coldctl-connector-mysql coldctl-connector-mongodb coldctl-connector-sqlserver; do
             python scripts/package.py --target '${{ matrix.target }}' --component "$component" --require-clean
           done
+          python scripts/oracle_client.py --target '${{ matrix.target }}' --out "$RUNNER_TEMP/oracle-client"
+          python scripts/package.py --target '${{ matrix.target }}' --component coldctl-connector-oracle --client-dir "$RUNNER_TEMP/oracle-client" --require-clean
+      - name: The packaged Oracle connector loads its bundled Instant Client
+        shell: bash
+        run: |
+          if [[ "$RUNNER_OS" == "Linux" ]]; then sudo apt-get install -y -qq libaio1t64; fi
+          mkdir "$RUNNER_TEMP/oracle-package"
+          cd "$RUNNER_TEMP/oracle-package"
+          package=$(ls "$GITHUB_WORKSPACE"/target/packages/coldctl-connector-oracle-*.{tar.gz,zip} 2>/dev/null | grep -v sha256 | head -1)
+          if [[ "$package" == *.zip ]]; then unzip -q "$package"; else tar xzf "$package"; fi
+          ./coldctl-connector-oracle-*/coldctl-connector-oracle* --check-client
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: qualification-${{ github.sha }}-${{ matrix.target }}

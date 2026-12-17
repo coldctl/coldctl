@@ -1,0 +1,16 @@
+[package]
+name = "coldctl-connector-oracle"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+[dependencies]
+coldctl-core.workspace = true
+coldctl-connector-protocol.workspace = true
+coldctl-connector-runtime = { path = "../coldctl-connector-runtime" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "io-std"] }
+# ODPI-C is compiled in; Oracle Instant Client is loaded at run time from the package.
+oracle = { version = "0.6.3", default-features = false }
+tempfile = "3"
+sha2 = "0.10"

@@ -399,7 +399,7 @@ pub(crate) fn manifest_file(
     let mut file =
         tempfile::NamedTempFile::new().map_err(|_| Error::Archive("cannot stage manifest"))?;
     let mut header = serde_json::to_string(
-        &serde_json::json!({"format_version":match plan.connector_pin.as_ref().map(|p|p.id.as_str()) {Some("sqlserver")=>5,Some("mongodb")=>4,Some("mysql")=>3,_=>2},"job_id":id,"plan":plan,"upper_key":upper}),
+        &serde_json::json!({"format_version":match plan.connector_pin.as_ref().map(|p|p.id.as_str()) {Some("oracle")=>6,Some("sqlserver")=>5,Some("mongodb")=>4,Some("mysql")=>3,_=>2},"job_id":id,"plan":plan,"upper_key":upper}),
     )
     .map_err(|_| Error::Archive("cannot encode manifest"))?;
     header.pop();

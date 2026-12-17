@@ -9,6 +9,23 @@ use std::collections::BTreeSet;
 
 pub const MAX_FILE: u64 = 256 * 1024 * 1024;
 pub const MAX_CATALOG: u64 = 4 * 1024 * 1024;
+/// Oracle packages also carry Oracle Instant Client, unmodified, in this directory.
+pub const CLIENT_DIR: &str = "instantclient";
+const MAX_CLIENT_FILES: usize = 16;
+
+/// `instantclient/<name>`: one plain file name, never a path or a hidden file.
+pub fn client_file(name: &str) -> bool {
+    name.strip_prefix(CLIENT_DIR)
+        .and_then(|rest| rest.strip_prefix('/'))
+        .is_some_and(|base| {
+            !base.is_empty()
+                && base.len() <= 64
+                && !base.starts_with('.')
+                && base
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+        })
+}
 /// Package platforms this agent understands. Signed catalogs may list others
 /// (added by later releases); those entries are ignored, never installed.
 pub const PLATFORMS: [&str; 3] = [
@@ -89,7 +106,9 @@ impl Package {
         {
             return Err(fail("packages require canonical stable semantic versions"));
         }
-        if !["postgres", "mysql", "mongodb", "sqlserver", "s3"].contains(&self.pin().id.as_str()) {
+        if !["postgres", "mysql", "mongodb", "sqlserver", "oracle", "s3"]
+            .contains(&self.pin().id.as_str())
+        {
             return Err(fail("unsupported official connector ID"));
         }
         if !PLATFORMS.contains(&self.platform.as_str()) {
@@ -108,12 +127,25 @@ impl Package {
             "config-schema.json",
             "dependencies.json",
         ]);
+        let client = self.pin().id == "oracle";
         let names = self
             .files
             .iter()
             .map(|f| f.name.as_str())
+            .filter(|n| !(client && client_file(n)))
             .collect::<BTreeSet<_>>();
-        if self.entrypoint != executable || self.files.len() != 4 || names != expected {
+        let extra = self.files.len() - names.len();
+        let unique = self
+            .files
+            .iter()
+            .map(|f| f.name.as_str())
+            .collect::<BTreeSet<_>>();
+        if self.entrypoint != executable
+            || names.len() != 4
+            || names != expected
+            || unique.len() != self.files.len()
+            || extra > MAX_CLIENT_FILES
+        {
             return Err(fail(
                 "package must contain exactly the executable, license, configuration schema and dependency inventory",
             ));
@@ -126,7 +158,9 @@ impl Package {
                 || !digest(&file.sha256)
                 || file.length == 0
                 || file.length > MAX_FILE
-                || (file.name != executable && file.length > MAX_CATALOG)
+                || (file.name != executable
+                    && !client_file(&file.name)
+                    && file.length > MAX_CATALOG)
             {
                 return Err(fail("invalid package target, digest or size"));
             }
@@ -137,7 +171,12 @@ impl Package {
                 return Err(fail("executable digest differs from connector pin"));
             }
         }
-        if total > MAX_FILE + 3 * MAX_CATALOG
+        if total
+            > if client {
+                2 * MAX_FILE
+            } else {
+                MAX_FILE + 3 * MAX_CATALOG
+            }
             || self.requirements.len() > 16
             || self
                 .requirements

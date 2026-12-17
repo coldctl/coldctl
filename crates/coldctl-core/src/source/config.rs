@@ -67,6 +67,22 @@ pub enum SourceConnection {
         #[serde(default, skip_serializing_if = "SqlserverAuth::is_sql")]
         auth: SqlserverAuth,
     },
+    /// `database` is the Oracle service name (for example FREEPDB1 or ORCLPDB1).
+    Oracle {
+        host: String,
+        port: u16,
+        database: String,
+        user: String,
+        tls: TlsMode,
+        password_env: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ca_env: Option<String>,
+    },
+    OracleUrlEnv {
+        variable: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ca_env: Option<String>,
+    },
     UrlEnv {
         variable: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -112,6 +128,10 @@ pub fn validate_name(name: &str) -> Result<(), Error> {
     Ok(())
 }
 
+/// Oracle Instant Client cannot take a PEM bundle; it verifies TCPS certificates against
+/// the operating system trust store (or an Oracle wallet, not yet supported).
+const ORACLE_CA: &str = "Oracle verifies TLS certificates against the operating system trust store; add your CA certificate there instead of using --tls-ca-env";
+
 pub(crate) fn validate_env(variable: &str) -> Result<(), Error> {
     if variable.is_empty()
         || variable.len() > 128
@@ -147,7 +167,7 @@ fn parse_url(value: &str, allow_password: bool, engine: &str) -> Result<Resolved
     let url = url::Url::parse(value).map_err(|_| {
         Error::SourceConfiguration("expected a database URL with host, user, and database")
     })?;
-    if !(if matches!(engine, "mysql" | "mongodb" | "sqlserver") {
+    if !(if matches!(engine, "mysql" | "mongodb" | "sqlserver" | "oracle") {
         url.scheme() == engine
     } else {
         matches!(url.scheme(), "postgres" | "postgresql")
@@ -204,6 +224,7 @@ fn parse_url(value: &str, allow_password: bool, engine: &str) -> Result<Resolved
     let port = url.port().unwrap_or(match engine {
         "mysql" => 3306,
         "sqlserver" => 1433,
+        "oracle" => 1521,
         "mongodb" => 27017,
         _ => 5432,
     });
@@ -241,6 +262,8 @@ impl SourceConnection {
             "mysql"
         } else if url.starts_with("sqlserver://") {
             "sqlserver"
+        } else if url.starts_with("oracle://") {
+            "oracle"
         } else {
             "postgres"
         };
@@ -277,6 +300,19 @@ impl SourceConnection {
             connection.validate()?;
             return Ok(connection);
         }
+        if engine == "oracle" {
+            let connection = Self::Oracle {
+                host: parsed.host,
+                port: parsed.port,
+                database: parsed.database,
+                user: parsed.user,
+                tls: parsed.tls,
+                password_env,
+                ca_env: None,
+            };
+            connection.validate()?;
+            return Ok(connection);
+        }
         if engine == "mysql" {
             let connection = Self::Mysql {
                 host: parsed.host,
@@ -307,6 +343,9 @@ impl SourceConnection {
         if let Some(value) = &ca {
             validate_env(value)?;
         }
+        if ca.is_some() && self.engine() == "oracle" {
+            return Err(Error::SourceConfiguration(ORACLE_CA));
+        }
         match &mut self {
             Self::Mongodb { ca_env, .. }
             | Self::MongodbUrlEnv { ca_env, .. }
@@ -314,6 +353,8 @@ impl SourceConnection {
             | Self::MysqlUrlEnv { ca_env, .. }
             | Self::Sqlserver { ca_env, .. }
             | Self::SqlserverUrlEnv { ca_env, .. }
+            | Self::Oracle { ca_env, .. }
+            | Self::OracleUrlEnv { ca_env, .. }
             | Self::Postgres { ca_env, .. }
             | Self::UrlEnv { ca_env, .. } => *ca_env = ca,
         }
@@ -330,6 +371,7 @@ impl SourceConnection {
             Self::Mysql { .. } | Self::MysqlUrlEnv { .. } => "mysql",
             Self::Mongodb { .. } | Self::MongodbUrlEnv { .. } => "mongodb",
             Self::Sqlserver { .. } | Self::SqlserverUrlEnv { .. } => "sqlserver",
+            Self::Oracle { .. } | Self::OracleUrlEnv { .. } => "oracle",
             _ => "postgres",
         }
     }
@@ -358,6 +400,14 @@ impl SourceConnection {
         Ok(connection)
     }
 
+    pub fn from_oracle_url_env(variable: String) -> Result<Self, Error> {
+        validate_env(&variable)?;
+        Ok(Self::OracleUrlEnv {
+            variable,
+            ca_env: None,
+        })
+    }
+
     pub fn from_mongodb_url_env(variable: String) -> Result<Self, Error> {
         validate_env(&variable)?;
         Ok(Self::MongodbUrlEnv {
@@ -375,6 +425,15 @@ impl SourceConnection {
     }
 
     pub fn validate(&self) -> Result<(), Error> {
+        if let Self::Oracle {
+            ca_env: Some(_), ..
+        }
+        | Self::OracleUrlEnv {
+            ca_env: Some(_), ..
+        } = self
+        {
+            return Err(Error::SourceConfiguration(ORACLE_CA));
+        }
         if let Self::Postgres {
             ca_env: Some(v), ..
         }
@@ -398,6 +457,12 @@ impl SourceConnection {
         }
         | Self::SqlserverUrlEnv {
             ca_env: Some(v), ..
+        }
+        | Self::Oracle {
+            ca_env: Some(v), ..
+        }
+        | Self::OracleUrlEnv {
+            ca_env: Some(v), ..
         } = self
         {
             validate_env(v)?;
@@ -405,7 +470,8 @@ impl SourceConnection {
         match self {
             Self::MongodbUrlEnv { variable, .. }
             | Self::UrlEnv { variable, .. }
-            | Self::MysqlUrlEnv { variable, .. } => validate_env(variable),
+            | Self::MysqlUrlEnv { variable, .. }
+            | Self::OracleUrlEnv { variable, .. } => validate_env(variable),
             Self::SqlserverUrlEnv { variable, auth, .. } => {
                 validate_env(variable)?;
                 auth.validate(None, None)
@@ -453,6 +519,14 @@ impl SourceConnection {
                 password_env,
                 ..
             }
+            | Self::Oracle {
+                host,
+                port,
+                database,
+                user,
+                password_env,
+                ..
+            }
             | Self::Postgres {
                 host,
                 port,
@@ -488,7 +562,8 @@ impl SourceConnection {
             Self::MongodbUrlEnv { variable, .. }
             | Self::UrlEnv { variable, .. }
             | Self::MysqlUrlEnv { variable, .. }
-            | Self::SqlserverUrlEnv { variable, .. } => {
+            | Self::SqlserverUrlEnv { variable, .. }
+            | Self::OracleUrlEnv { variable, .. } => {
                 parse_url(&environment(variable)?, true, self.engine())
             }
             Self::Mongodb {
@@ -510,6 +585,15 @@ impl SourceConnection {
                 ..
             }
             | Self::Sqlserver {
+                host,
+                port,
+                database,
+                user,
+                password_env,
+                tls,
+                ..
+            }
+            | Self::Oracle {
                 host,
                 port,
                 database,
@@ -566,6 +650,14 @@ impl SourceConnection {
             ..
         }
         | Self::SqlserverUrlEnv {
+            ca_env: Some(variable),
+            ..
+        }
+        | Self::Oracle {
+            ca_env: Some(variable),
+            ..
+        }
+        | Self::OracleUrlEnv {
             ca_env: Some(variable),
             ..
         } = self

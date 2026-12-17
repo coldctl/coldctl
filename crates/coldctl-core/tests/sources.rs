@@ -294,6 +294,54 @@ fn sqlserver_configuration_keeps_engine_and_secret_references_without_resolving_
 }
 
 #[test]
+fn oracle_configuration_keeps_engine_and_secret_references_without_resolving_them() {
+    let (_temp, paths) = setup();
+    let config = SourceConnection::from_url(
+        "oracle://reader@db.example.com/ORCLPDB1",
+        Some("ABSENT_ORACLE_PASSWORD".into()),
+    )
+    .unwrap();
+    // Instant Client trusts the operating system store; a PEM bundle is refused up front.
+    let error = config
+        .clone()
+        .with_ca_env(Some("ABSENT_ORACLE_CA".into()))
+        .unwrap_err();
+    assert!(
+        error.to_string().contains("operating system trust store"),
+        "{error}"
+    );
+    assert_eq!(config.engine(), "oracle");
+    let saved = sources::add(&paths, "oracle", config.clone()).unwrap();
+    assert_eq!(saved.source_type, "oracle");
+    assert_eq!(sources::show(&paths, "oracle").unwrap().connection, config);
+    if let SourceConnection::Oracle {
+        port,
+        tls,
+        database,
+        ..
+    } = config
+    {
+        assert_eq!(port, 1521);
+        assert_eq!(tls, TlsMode::Require);
+        assert_eq!(database, "ORCLPDB1");
+    } else {
+        panic!("wrong engine")
+    }
+    let reference = SourceConnection::from_oracle_url_env("ABSENT_ORACLE_URL".into()).unwrap();
+    assert_eq!(reference.engine(), "oracle");
+    assert!(reference.resolve().is_err());
+    for value in [
+        "oracle://u:secret@host/ORCL",
+        "oracle://u@host/ORCL?sslmode=prefer",
+        "oracle://u@host,other/ORCL",
+        "oracle://host/ORCL",
+        "oracle://u@host/a/b",
+    ] {
+        assert!(SourceConnection::from_url(value, None).is_err(), "{value}");
+    }
+}
+
+#[test]
 fn mongodb_configuration_keeps_engine_and_secret_references_without_resolving_them() {
     let (_temp, paths) = setup();
     let config = SourceConnection::from_url(

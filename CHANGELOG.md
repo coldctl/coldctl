@@ -3,6 +3,24 @@
 User-facing changes in each release. The release workflow copies the matching
 section into the GitHub release notes.
 
+## Unreleased
+
+### New
+
+- **Oracle sources.** `coldctl source add oracle` and the separate signed
+  `coldctl-connector-oracle` support Oracle Database 19c, 21c and 23ai over TLS
+  verified against the operating system trust store: test, discovery with
+  foreign keys, analysis from existing optimizer statistics, archive with resume
+  and verification, and read-back-verified restore into a separate database.
+  The package includes Oracle Instant Client Basic Light, unmodified, with
+  Oracle's license. Archives use manifest format 6. Verified deletion and the
+  other SQL Server and PostgreSQL features follow.
+
+### Changed
+
+- State schema 22 admits Oracle sources; run `coldctl init` after upgrading.
+  Monitoring accepts schema 22.
+
 ## v0.1.5
 
 ### New

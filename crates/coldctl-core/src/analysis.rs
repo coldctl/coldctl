@@ -45,6 +45,80 @@ pub struct AgeStatistics {
 }
 
 impl AgeStatistics {
+    /// Convert histogram steps into the planner model coldctl estimates with. Each step
+    /// is (upper key as Unix seconds, or None for NULLs; rows strictly between this key
+    /// and the previous one; rows equal to the key). Equal rows become most-common
+    /// values; range rows, spread evenly between adjacent keys, become an
+    /// equal-population histogram. SQL Server and Oracle histograms both reduce to this.
+    pub fn from_steps(steps: &[(Option<f64>, f64, f64)]) -> Option<Self> {
+        const BUCKETS: usize = 100;
+        let ok = |v: f64| v.is_finite() && v >= 0.0;
+        if steps
+            .iter()
+            .any(|(k, r, e)| !ok(*r) || !ok(*e) || k.is_some_and(|k| !k.is_finite()))
+        {
+            return None;
+        }
+        let total: f64 = steps.iter().map(|(_, r, e)| r + e).sum();
+        if total <= 0.0 {
+            return None;
+        }
+        let mut null_rows = 0.0;
+        let mut values = Vec::new();
+        let mut frequencies = Vec::new();
+        // Segments (low, high, rows) holding RANGE_ROWS strictly between two keys.
+        let mut segments = Vec::new();
+        let mut previous: Option<f64> = None;
+        for &(key, range, equal) in steps {
+            let Some(key) = key else {
+                null_rows += range + equal;
+                continue;
+            };
+            if previous.is_some_and(|p| key < p) {
+                return None;
+            }
+            match previous {
+                Some(low) if range > 0.0 => segments.push((low, key, range)),
+                // No lower bound: count the rows at the key itself.
+                None if range > 0.0 => {
+                    values.push(key);
+                    frequencies.push(range / total);
+                }
+                _ => {}
+            }
+            if equal > 0.0 {
+                values.push(key);
+                frequencies.push(equal / total);
+            }
+            previous = Some(key);
+        }
+        let in_ranges: f64 = segments.iter().map(|s| s.2).sum();
+        let mut bounds = Vec::new();
+        if in_ranges > 0.0 {
+            bounds.push(segments[0].0);
+            let (mut i, mut before) = (0, 0.0);
+            for q in 1..BUCKETS {
+                let target = in_ranges * q as f64 / BUCKETS as f64;
+                while i + 1 < segments.len() && before + segments[i].2 < target {
+                    before += segments[i].2;
+                    i += 1;
+                }
+                let (low, high, rows) = segments[i];
+                let within = ((target - before) / rows).clamp(0.0, 1.0);
+                bounds.push(low + (high - low) * within);
+            }
+            bounds.push(segments[segments.len() - 1].1);
+        }
+        Some(Self {
+            null_fraction: null_rows / total,
+            histogram_bounds: bounds,
+            most_common_values: values,
+            most_common_frequencies: frequencies,
+        })
+    }
+}
+
+impl AgeStatistics {
     /// Estimated fraction (0..=1) of all rows with a value strictly before `cutoff`
     /// (Unix epoch seconds), using the same model as the PostgreSQL planner.
     /// Returns `None` when the statistics cannot support an estimate.

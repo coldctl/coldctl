@@ -506,74 +506,9 @@ async fn time_histograms(
         .collect())
 }
 
-/// Convert a SQL Server histogram into the planner model coldctl estimates with:
-/// EQ_ROWS become most-common values, RANGE_ROWS (spread evenly between adjacent
-/// keys, as SQL Server assumes) become an equal-population histogram.
+/// SQL Server histogram steps become planner statistics; see `AgeStatistics::from_steps`.
 pub(crate) fn age_statistics(steps: &[(Option<f64>, f64, f64)]) -> Option<AgeStatistics> {
-    const BUCKETS: usize = 100;
-    let ok = |v: f64| v.is_finite() && v >= 0.0;
-    if steps
-        .iter()
-        .any(|(k, r, e)| !ok(*r) || !ok(*e) || k.is_some_and(|k| !k.is_finite()))
-    {
-        return None;
-    }
-    let total: f64 = steps.iter().map(|(_, r, e)| r + e).sum();
-    if total <= 0.0 {
-        return None;
-    }
-    let mut null_rows = 0.0;
-    let mut values = Vec::new();
-    let mut frequencies = Vec::new();
-    // Segments (low, high, rows) holding RANGE_ROWS strictly between two keys.
-    let mut segments = Vec::new();
-    let mut previous: Option<f64> = None;
-    for &(key, range, equal) in steps {
-        let Some(key) = key else {
-            null_rows += range + equal;
-            continue;
-        };
-        if previous.is_some_and(|p| key < p) {
-            return None;
-        }
-        match previous {
-            Some(low) if range > 0.0 => segments.push((low, key, range)),
-            // No lower bound: count the rows at the key itself.
-            None if range > 0.0 => {
-                values.push(key);
-                frequencies.push(range / total);
-            }
-            _ => {}
-        }
-        if equal > 0.0 {
-            values.push(key);
-            frequencies.push(equal / total);
-        }
-        previous = Some(key);
-    }
-    let in_ranges: f64 = segments.iter().map(|s| s.2).sum();
-    let mut bounds = Vec::new();
-    if in_ranges > 0.0 {
-        bounds.push(segments[0].0);
-        let (mut i, mut before) = (0, 0.0);
-        for q in 1..BUCKETS {
-            let target = in_ranges * q as f64 / BUCKETS as f64;
-            while i + 1 < segments.len() && before + segments[i].2 < target {
-                before += segments[i].2;
-                i += 1;
-            }
-            let (low, high, rows) = segments[i];
-            let within = ((target - before) / rows).clamp(0.0, 1.0);
-            bounds.push(low + (high - low) * within);
-        }
-        bounds.push(segments[segments.len() - 1].1);
-    }
-    Some(AgeStatistics {
-        null_fraction: null_rows / total,
-        histogram_bounds: bounds,
-        most_common_values: values,
-        most_common_frequencies: frequencies,
-    })
+    AgeStatistics::from_steps(steps)
 }
 
 pub async fn discover(conn: &mut Conn) -> Result<Discovery, Error> {

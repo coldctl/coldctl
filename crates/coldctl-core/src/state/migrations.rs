@@ -11,6 +11,7 @@ pub(super) fn version(conn: &Connection) -> Result<i64, Error> {
         .collect::<Result<Vec<_>, _>>()
         .map_err(sql_error)?;
     match versions.as_slice() {
+        v if v == (1..=22).collect::<Vec<_>>().as_slice() => Ok(22),
         v if v == (1..=21).collect::<Vec<_>>().as_slice() => Ok(21),
         v if v == (1..=20).collect::<Vec<_>>().as_slice() => Ok(20),
         [
@@ -302,6 +303,25 @@ pub(super) fn apply(conn: &Connection) -> Result<(), Error> {
         }
         conn.execute(
             "INSERT INTO schema_migrations VALUES(21,strftime('%Y-%m-%dT%H:%M:%fZ','now'))",
+            [],
+        )
+        .map_err(sql_error)?;
+    }
+    if version(conn)? == 21 {
+        conn.execute_batch(include_str!("../../migrations/0022_oracle.sql"))
+            .map_err(sql_error)?;
+        if conn
+            .prepare("PRAGMA foreign_key_check")
+            .map_err(sql_error)?
+            .exists([])
+            .map_err(sql_error)?
+        {
+            return Err(Error::InvalidState(
+                "Oracle source migration found invalid foreign keys".into(),
+            ));
+        }
+        conn.execute(
+            "INSERT INTO schema_migrations VALUES(22,strftime('%Y-%m-%dT%H:%M:%fZ','now'))",
             [],
         )
         .map_err(sql_error)?;

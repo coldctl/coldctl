@@ -515,3 +515,75 @@ async fn native_package(variable: &str, engine: &str) {
     assert!(remove(&f.paths, engine, &package.pin().version).is_err());
     drop(client);
 }
+
+impl Fixture {
+    /// An Oracle package with extra signed files under instantclient/.
+    fn oracle_package(&self, client: &[(&str, &[u8])]) -> Package {
+        let mut p = self.package("1.0.0", b"oracle executable");
+        p.hello.connector.id = "oracle".into();
+        p.hello.features = BTreeSet::from(["oracle-text-v1".into()]);
+        p.hello.required_host_features = BTreeSet::from(["oracle-text-v1".into()]);
+        for (name, bytes) in client {
+            let sha256 = format!("{:x}", Sha256::digest(bytes));
+            let target = format!("{sha256}-client");
+            std::fs::write(self.repo().join("targets").join(&target), bytes).unwrap();
+            p.files.push(model::FileEntry {
+                name: (*name).into(),
+                target,
+                length: bytes.len() as u64,
+                sha256,
+            });
+        }
+        p
+    }
+}
+
+#[tokio::test]
+async fn oracle_packages_carry_instant_client_files_and_nothing_else() {
+    let f = Fixture::new();
+    let p = f.oracle_package(&[
+        ("instantclient/libclntsh.so", b"client library"),
+        ("instantclient/BASIC_LITE_LICENSE", b"oracle license"),
+    ]);
+    p.validate().unwrap();
+    // Paths, hidden files and extra files on other engines are never accepted.
+    for bad in [
+        "instantclient/../x",
+        "instantclient/.hidden",
+        "instantclient/a/b",
+        "lib/libclntsh.so",
+    ] {
+        let mut q = p.clone();
+        q.files[4].name = bad.into();
+        assert!(q.validate().is_err(), "{bad}");
+    }
+    let mut duplicate = p.clone();
+    duplicate.files[5].name = duplicate.files[4].name.clone();
+    assert!(duplicate.validate().is_err());
+    let mut other = p.clone();
+    other.hello.connector.id = "postgres".into();
+    assert!(other.validate().is_err());
+
+    f.publish(1, std::slice::from_ref(&p), vec![], false);
+    f.configure();
+    install(&f.paths, "oracle", "1.0.0", None, true)
+        .await
+        .unwrap();
+    let selected = select(&f.paths, "oracle", None).unwrap();
+    let folder = selected.path.parent().unwrap().join("instantclient");
+    assert_eq!(
+        std::fs::read(folder.join("libclntsh.so")).unwrap(),
+        b"client library"
+    );
+    drop(selected);
+    // A changed client library fails verification like a changed executable.
+    std::fs::write(folder.join("libclntsh.so"), b"client librarY").unwrap();
+    assert!(select(&f.paths, "oracle", None).is_err());
+    std::fs::write(folder.join("libclntsh.so"), b"client library").unwrap();
+    std::fs::write(folder.join("extra.so"), b"x").unwrap();
+    assert!(select(&f.paths, "oracle", None).is_err());
+    std::fs::remove_file(folder.join("extra.so")).unwrap();
+    assert!(select(&f.paths, "oracle", None).is_ok());
+    remove(&f.paths, "oracle", "1.0.0").unwrap();
+    assert!(!folder.exists());
+}

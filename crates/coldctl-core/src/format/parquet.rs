@@ -88,7 +88,8 @@ pub fn encode(
                 (DataType::Utf8, Arc::new(StringArray::from(values)))
             }
             kind if crate::source::mysql_types::parts(kind).is_ok()
-                || crate::source::sqlserver_types::parts(kind).is_ok() =>
+                || crate::source::sqlserver_types::parts(kind).is_ok()
+                || crate::source::oracle_types::parts(kind).is_ok() =>
             {
                 (DataType::Utf8, Arc::new(StringArray::from(values)))
             }

@@ -169,6 +169,70 @@ coldctl source test sales
 Integration tests need disposable 2019 or 2022 servers; see the `sqlserver` job
 in `.github/workflows/ci.yml` and `scripts/sqlserver_test_bootstrap.sql`.
 
+## Oracle
+
+The signed `coldctl-connector-oracle` package supports Oracle Database 23ai and
+21c (qualified on Oracle Database Free 23ai and Oracle XE 21c) and 19c (supported,
+not yet qualified here). It includes Oracle Instant Client Basic Light 23.26,
+unmodified, under the Oracle Free Distribution terms
+(`instantclient/BASIC_LITE_LICENSE`), so nothing else needs to be installed from
+Oracle. Linux also needs the system `libaio` package (`libaio1t64` on Ubuntu
+24.04 and later); Windows needs the Microsoft Visual C++ runtime.
+
+```bash
+coldctl connector install oracle --version <version>
+coldctl source add oracle --name sales \
+  --url 'oracle://coldctl_reader@db.example.com:2484/ORCLPDB1' --password-env ORACLE_PASSWORD
+coldctl source test sales
+```
+
+- **This release:** test, discovery with foreign keys, analysis, archive with
+  resume and verification, and read-back-verified restore into a separate
+  database. Verified deletion, table groups, recurring archives, live values and
+  outcomes are not available for Oracle yet and are refused before any change.
+- **Connection:** the URL path is the service name (for example `ORCLPDB1` or
+  `FREEPDB1`). `--url-env` takes a full URL including the password.
+- **TLS:** required by default (`sslmode=require`) over TCPS, with the server
+  certificate verified against the operating system trust store and its DNS
+  name matched to the host (connect by host name, not IP address). A private CA
+  must be added to the operating system trust store; `--tls-ca-env` is refused
+  for Oracle. `sslmode=disable` connects over plain TCP.
+- **Privileges:** reading needs `CREATE SESSION` and `SELECT` on the archived
+  table. Restore needs `CREATE SESSION`, `CREATE TABLE` and a tablespace quota in
+  a database other than the source. Discovery shows tables in non-Oracle-maintained
+  schemas that the login can see.
+- **Tables:** an ordinary heap or index-organized table with one enabled,
+  single-column `NUMBER` primary key holding integers within the signed 64-bit
+  range (`NUMBER(p,0)`, `INTEGER` or plain `NUMBER`; each value is checked when it
+  is read). Policy `--schema` is the owning schema in upper case as Oracle stores
+  it (for example `SALES`); `--table` and `--time-column` likewise. The time column
+  must be `DATE` or `TIMESTAMP`, with or without time zone; values without a zone
+  are compared as UTC and `DATE` cutoffs round down to the second.
+  `--equals-column` supports `CHAR`, `VARCHAR2`, `NCHAR` and `NVARCHAR2`.
+- **Types:** `NUMBER`, `FLOAT`, `BINARY_FLOAT`, `BINARY_DOUBLE`, `DATE`,
+  `TIMESTAMP` (with time zone and with local time zone), `CHAR`, `VARCHAR2`,
+  `NCHAR`, `NVARCHAR2`, `CLOB`, `NCLOB`, `RAW` and `BLOB`. Tables with `LONG`,
+  `XMLTYPE`, `JSON`, `INTERVAL`, `BOOLEAN`, `ROWID`, object or virtual columns are
+  refused. Values are rendered to text by the server with fixed formats in a UTC
+  session: numbers in exact decimal (scientific notation beyond 64 characters),
+  binary floats exactly (`Inf`, `-Inf` and `Nan` included), dates and timestamps
+  as ISO 8601 with a signed year, time zone regions with their daylight-saving
+  abbreviation so the repeated hour stays exact, and `RAW`/`BLOB` as upper-case
+  hex. Rows larger than 30,000 stored bytes are refused, never truncated.
+- **Restore:** Oracle DDL commits on its own, so restore creates its journal
+  first and the target table second, marking both with a table comment. A rerun
+  adopts a target left unmarked by an interruption only when it is empty, newer
+  than the journal and has exactly the archived columns. Every batch is read back
+  and compared before it commits.
+- **Archives:** Oracle archives use manifest format 6. Standalone recovery and
+  import accept it.
+- **Analyze:** sizes come from `DBA_SEGMENTS` when the login can read it, otherwise
+  from optimizer statistics; age estimates come from existing column histograms
+  (frequency, top-frequency, height-balanced and hybrid). No rows are scanned.
+
+Integration tests need disposable source and restore pluggable databases; see the
+`oracle` job in `.github/workflows/ci.yml` and `scripts/oracle_test_bootstrap.sh`.
+
 ## Archive Gateway manifest signing
 
 For trusted Archive Gateway discovery, set both `COLDCTL_ARCHIVE_BINDING` and

@@ -48,6 +48,8 @@ pub enum AddCommand {
     Mongodb(add::Args),
     /// Configure one SQL Server 2019/2022 or Azure SQL endpoint: SQL, Microsoft Entra ID or Windows sign-in. TLS is required by default.
     Sqlserver(Box<add::SqlserverArgs>),
+    /// Configure one Oracle Database 19c/21c/23ai service (the URL path is the service name). TLS (TCPS) is required by default.
+    Oracle(add::Args),
 }
 
 pub async fn run(args: Args, paths: &StatePaths) -> Result<(), Box<dyn std::error::Error>> {
@@ -64,6 +66,9 @@ pub async fn run(args: Args, paths: &StatePaths) -> Result<(), Box<dyn std::erro
         Command::Add {
             source: AddCommand::Sqlserver(options),
         } => add::run_sqlserver(*options, paths, args.output)?,
+        Command::Add {
+            source: AddCommand::Oracle(options),
+        } => add::run(options, paths, args.output, "oracle")?,
         Command::List => list::run(paths, args.output)?,
         Command::Show { name } => show::run(paths, &name, args.output)?,
         Command::Remove { name } => remove::run(paths, &name, args.output)?,
