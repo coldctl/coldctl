@@ -130,7 +130,7 @@ impl OracleArchive {
         let warnings = vec![
             "Oracle: freeze eligible rows and membership through export/resume under READ COMMITTED; no reusable snapshot is claimed. DATE and TIMESTAMP retention values are compared as UTC; DATE cutoffs round down to the second. Data-only restore preserves the primary key and column types, not secondary indexes, defaults, constraints, triggers, identity properties or storage clauses.".into(),
             format!("Visible foreign keys: {incoming} incoming, {outgoing} outgoing. Discovery may omit relationships owned by schemas this login cannot see; see source discover for ordered column mappings and delete rules."),
-            "Verified deletion of Oracle sources is not yet available; archive, verify and restore are.".into(),
+            "Verified deletion (archive delete) requires DELETE on the table plus SELECT on DBA_TRIGGERS and DBA_CONSTRAINTS (for example SELECT_CATALOG_ROLE), and refuses tables with triggers or any incoming foreign key.".into(),
         ];
         let plan = ArchivePlan {
             parent_selection: vec![],

@@ -44,10 +44,21 @@ fn failures_keep_specific_kinds_across_the_connector_transport() {
 }
 
 #[test]
-fn deletion_groups_and_outcomes_are_refused_until_supported() {
+fn live_values_groups_and_outcomes_are_refused_until_supported() {
     let mut server = Server::default();
+    assert!(matches!(
+        server.dispatch(Request::DeleteBatch { rows: vec![] }),
+        Err(Error::Archive(m)) if m == "deletion not open"
+    ));
+    assert_eq!(
+        classify(&Error::Archive(delete::INCOMING_FK)),
+        runtime::Error::IncomingForeignKey
+    );
+    assert_eq!(
+        classify(&Error::Archive(delete::CATALOG)),
+        runtime::Error::Permission
+    );
     for request in [
-        Request::DeleteBatch { rows: vec![] },
         Request::ParentSelectionFinish,
         Request::DeleteBatchLiveV1 { rows: vec![] },
     ] {
@@ -299,7 +310,7 @@ async fn archive_resume_restore() {
     let recovered = StatePaths::resolve(Some(&temp.path().join("recovered"))).unwrap();
     state::initialize(&recovered, "test").unwrap();
     coldctl_core::archive::recovery::import(&recovered, &directory, None).unwrap();
-    // Verified deletion is not offered yet: the host refuses before any row is touched.
+    // A read-only login cannot delete: refused before any row is touched.
     assert!(
         coldctl_core::archive::deletion::run(
             &paths,
@@ -455,4 +466,211 @@ async fn archive_resume_restore() {
         run(&source_admin, &format!("DROP USER {} CASCADE", q(user)));
     }
     run(&target_admin, &format!("DROP USER {} CASCADE", q(&writer)));
+}
+
+fn delete_options(max_batches: Option<u64>) -> coldctl_core::archive::deletion::Options {
+    coldctl_core::archive::deletion::Options {
+        confirm_delete: true,
+        confirm_original_source: true,
+        max_batches,
+        shutdown: Default::default(),
+    }
+}
+
+#[test]
+#[ignore = "requires a disposable Oracle source PDB, Instant Client and the built connector; see CONNECTORS.md"]
+fn oracle_verified_deletion_guards_rollback_and_resume() {
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(verified_deletion());
+}
+
+async fn verified_deletion() {
+    use coldctl_core::archive::deletion;
+    let (admin_config, admin) = admin("COLDCTL_TEST_ORACLE_URL");
+    let resolved = admin_config.resolve().unwrap();
+    let n = suffix();
+    let owner = format!("COLDCTL_O_{n}").to_uppercase();
+    let deleter = format!("COLDCTL_D_{n}").to_uppercase();
+    let password = std::env::var("COLDCTL_TEST_ORACLE_ROLE_PASSWORD").unwrap();
+    let target = oracle::table(&owner, "EVENTS");
+    run(
+        &admin,
+        &format!(
+            "CREATE USER {} IDENTIFIED BY \"{password}\" QUOTA UNLIMITED ON USERS",
+            q(&owner)
+        ),
+    );
+    run(
+        &admin,
+        &format!(
+            "CREATE TABLE {target}(id NUMBER(19) PRIMARY KEY, created_at TIMESTAMP(6) NOT NULL, note NVARCHAR2(50), body CLOB)"
+        ),
+    );
+    for id in [-5, -1, 0, 1, 2, 3] {
+        run(
+            &admin,
+            &format!(
+                "INSERT INTO {target} VALUES({id}, TIMESTAMP '2020-01-01 00:00:00', N'original 雪', TO_CLOB(RPAD('x', 5000, 'y')))"
+            ),
+        );
+    }
+    run(
+        &admin,
+        &format!("INSERT INTO {target}(id, created_at) VALUES(99, SYSTIMESTAMP)"),
+    );
+    // Only the documented grants: no catalog role yet.
+    run(
+        &admin,
+        &format!("CREATE USER {} IDENTIFIED BY \"{password}\"", q(&deleter)),
+    );
+    run(&admin, &format!("GRANT CREATE SESSION TO {}", q(&deleter)));
+    run(
+        &admin,
+        &format!("GRANT SELECT, DELETE ON {target} TO {}", q(&deleter)),
+    );
+    let config = SourceConnection::from_url(
+        &format!(
+            "oracle://{deleter}@{}:{}/{}?sslmode=disable",
+            resolved.host, resolved.port, resolved.database
+        ),
+        Some("COLDCTL_TEST_ORACLE_ROLE_PASSWORD".into()),
+    )
+    .unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    let paths = StatePaths::resolve(Some(&temp.path().join("state"))).unwrap();
+    state::initialize(&paths, "test").unwrap();
+    sources::add(&paths, "source", config).unwrap();
+    destinations::add_local(&paths, "disk", &temp.path().join("archive")).unwrap();
+    store::policy_create(
+        &paths,
+        "events",
+        "source",
+        "disk",
+        PolicyConfig {
+            schema: owner.clone(),
+            table: "EVENTS".into(),
+            time_column: "CREATED_AT".into(),
+            older_than_days: 365,
+            batch_size: 2,
+            equals_column: None,
+            equals_value: None,
+        },
+    )
+    .unwrap();
+    let job = executor::run(&paths, "events", run_options(None))
+        .await
+        .unwrap();
+    assert_eq!(job.rows_processed, 6);
+    let count_sql = format!("SELECT COUNT(*) FROM {target}");
+    // Without the DBA_ views, triggers and keys owned by other schemas cannot be ruled out.
+    let error = deletion::run(&paths, &job.id, delete_options(None))
+        .await
+        .err()
+        .unwrap();
+    assert!(
+        error.to_string().to_lowercase().contains("permission"),
+        "{error}"
+    );
+    assert_eq!(scalar(&admin, &count_sql), 7);
+    run(
+        &admin,
+        &format!("GRANT SELECT_CATALOG_ROLE TO {}", q(&deleter)),
+    );
+    // A changed value in the second row rolls back the first row's deletion too.
+    run(
+        &admin,
+        &format!("UPDATE {target} SET note=N'changed' WHERE id=-1"),
+    );
+    assert!(
+        deletion::run(&paths, &job.id, delete_options(None))
+            .await
+            .is_err()
+    );
+    assert_eq!(scalar(&admin, &count_sql), 7);
+    run(
+        &admin,
+        &format!("UPDATE {target} SET note=N'original 雪' WHERE id=-1"),
+    );
+    // Triggers, owned by any schema, and every incoming foreign key are refused.
+    run(
+        &admin,
+        &format!(
+            "CREATE TRIGGER {}.\"TR_{n}\" AFTER DELETE ON {target} BEGIN NULL; END;",
+            q(&owner)
+        ),
+    );
+    assert!(
+        deletion::run(&paths, &job.id, delete_options(None))
+            .await
+            .is_err()
+    );
+    run(&admin, &format!("DROP TRIGGER {}.\"TR_{n}\"", q(&owner)));
+    let child = oracle::table(&owner, "CHILD");
+    run(
+        &admin,
+        &format!(
+            "CREATE TABLE {child}(id NUMBER PRIMARY KEY, parent NUMBER(19) REFERENCES {target}(id) ON DELETE CASCADE)"
+        ),
+    );
+    let error = deletion::run(&paths, &job.id, delete_options(None))
+        .await
+        .err()
+        .unwrap();
+    assert!(
+        error.to_string().contains("incoming foreign keys"),
+        "{error}"
+    );
+    run(&admin, &format!("DROP TABLE {child} PURGE"));
+    assert_eq!(scalar(&admin, &count_sql), 7);
+    // A row held by another transaction makes the batch wait a bounded time, then fail.
+    let holder = oracle::connect(&resolved).unwrap();
+    holder
+        .rows(
+            &format!("SELECT id FROM {target} WHERE id=-5 FOR UPDATE"),
+            &[],
+        )
+        .unwrap();
+    let started = std::time::Instant::now();
+    assert!(
+        deletion::run(&paths, &job.id, delete_options(None))
+            .await
+            .is_err()
+    );
+    assert!(started.elapsed() < std::time::Duration::from_secs(30));
+    holder.rollback().unwrap();
+    drop(holder);
+    assert_eq!(scalar(&admin, &count_sql), 7);
+    // One batch, then a row deleted outside coldctl is counted absent on resume.
+    let first_batch = deletion::run(&paths, &job.id, delete_options(Some(1)))
+        .await
+        .unwrap();
+    assert_eq!(
+        (first_batch.rows_deleted, first_batch.completed),
+        (2, false)
+    );
+    run(&admin, &format!("DELETE FROM {target} WHERE id=1"));
+    let done = deletion::run(&paths, &job.id, delete_options(None))
+        .await
+        .unwrap();
+    assert!(done.completed);
+    assert_eq!(
+        (done.rows_processed, done.rows_deleted, done.rows_absent),
+        (6, 5, 1)
+    );
+    // Only the recent, never-archived row remains; a rerun changes nothing.
+    assert_eq!(scalar(&admin, &count_sql), 1);
+    assert_eq!(scalar(&admin, &format!("SELECT MIN(id) FROM {target}")), 99);
+    assert!(
+        deletion::run(&paths, &job.id, delete_options(None))
+            .await
+            .unwrap()
+            .completed
+    );
+    assert_eq!(scalar(&admin, &count_sql), 1);
+    for user in [&deleter, &owner] {
+        run(&admin, &format!("DROP USER {} CASCADE", q(user)));
+    }
 }

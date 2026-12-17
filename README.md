@@ -172,8 +172,8 @@ Limits worth knowing:
 - Deletion is opt-in and off by default.
 - There is no prebuilt macOS or ARM binary. Use the Docker quickstart to evaluate
   on those machines.
-- Oracle sources support archive, verification and restore; verified deletion
-  for Oracle is not available yet. A built-in SQL/BI endpoint for archives and
+- Oracle sources support archive, verification, restore and verified deletion of
+  single tables; Oracle table groups and live values are not available yet. A built-in SQL/BI endpoint for archives and
   retention or legal-hold rules are not supported. Archive Gateway serves SQL
   Server and Oracle archives only from releases with manifest format 5 and 6
   support. Archive Gateway serves SQL Server archives only from
