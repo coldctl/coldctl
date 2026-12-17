@@ -3,6 +3,18 @@
 User-facing changes in each release. The release workflow copies the matching
 section into the GitHub release notes.
 
+## Unreleased
+
+### Fixed
+
+- **Oracle restore no longer gets stuck after a failed first attempt.** If the
+  first restore failed right after creating its journal table, for example
+  because the login had no tablespace quota, every retry was refused until the
+  journal and target were dropped by hand. A retry now writes the missing
+  journal row and continues, provided the target is still empty. Missing or
+  exceeded tablespace quota (ORA-01950, ORA-01536) is reported as a permission
+  error instead of a generic configuration error.
+
 ## v0.1.6
 
 ### New
