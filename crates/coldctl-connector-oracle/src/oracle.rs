@@ -163,6 +163,9 @@ impl Conn {
                 .map_err(err)
         })
     }
+    pub fn rollback(&self) -> Result<(), Error> {
+        blocking(|| self.inner.rollback().map_err(err))
+    }
     pub fn commit(&self) -> Result<(), Error> {
         blocking(|| self.inner.commit().map_err(err))
     }

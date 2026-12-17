@@ -13,8 +13,12 @@ section into the GitHub release notes.
   foreign keys, analysis from existing optimizer statistics, archive with resume
   and verification, and read-back-verified restore into a separate database.
   The package includes Oracle Instant Client Basic Light, unmodified, with
-  Oracle's license. Archives use manifest format 6. Verified deletion and the
-  other SQL Server and PostgreSQL features follow.
+  Oracle's license. Archives use manifest format 6.
+- **Verified deletion for Oracle.** `coldctl archive delete` locks each batch's
+  archived keys with a bounded `FOR UPDATE WAIT`, compares every row with the
+  verified archive, and refuses tables with triggers or incoming foreign keys,
+  checked through `DBA_TRIGGERS` and `DBA_CONSTRAINTS`. Table groups, live
+  values and outcomes for Oracle follow.
 
 ### Changed
 

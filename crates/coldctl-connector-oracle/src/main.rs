@@ -1,5 +1,6 @@
 mod archive;
 mod client;
+mod delete;
 mod oracle;
 mod restore;
 use coldctl_connector_protocol::{capability::*, model::ConnectorPin};
@@ -12,13 +13,16 @@ use serde::Serialize;
 use std::collections::BTreeSet;
 
 const NO_DELETE: &str = "Oracle archives cannot be planned with delete; use archive delete";
-const NOT_YET: &str = "Oracle verified deletion, table groups and outcomes are not yet available";
+const NOT_YET: &str = "Oracle live-value deletion, table groups and outcomes are not yet available";
 
 fn value<T: Serialize>(value: T) -> Result<serde_json::Value, Error> {
     serde_json::to_value(value).map_err(|_| Error::Archive("connector serialization failed"))
 }
 fn classify(error: &Error) -> runtime::Error {
     if let Error::Archive(message) = error {
+        if message.contains("parent deletion blocked for every incoming FK") {
+            return runtime::Error::IncomingForeignKey;
+        }
         if message.contains("Instant Client") {
             return runtime::Error::Unavailable;
         }
@@ -71,6 +75,7 @@ struct Server {
     connection: Option<ResolvedConnection>,
     scan: Option<archive::OracleArchive>,
     restore: Option<restore::RestoreSession>,
+    deletion: Option<delete::DeleteSession>,
     bound: Option<(String, Option<coldctl_core::archive::key::ArchiveKey>)>,
 }
 impl Server {
@@ -97,16 +102,20 @@ impl Server {
         if let Some(restore) = &self.restore {
             let _ = restore.conn().set_call_timeout(timeout);
         }
+        if let Some(deletion) = &self.deletion {
+            let _ = deletion.conn().set_call_timeout(timeout);
+        }
+    }
+    fn busy(&self) -> bool {
+        self.scan.is_some() || self.restore.is_some() || self.deletion.is_some()
     }
     fn dispatch(&mut self, request: Request) -> Result<serde_json::Value, Error> {
         match request {
             Request::MeasurePostgres(_)
             | Request::ReclaimPostgres { .. }
             | Request::ValidateLiveV1(_)
-            | Request::DeleteOpen(_)
             | Request::DeleteOpenLiveV1(_)
             | Request::DeleteBatchLiveV1 { .. }
-            | Request::DeleteBatch { .. }
             | Request::ParentSelectionBegin(_)
             | Request::ParentSelectionRows { .. }
             | Request::ParentSelectionFinish => Err(Error::Archive(NOT_YET)),
@@ -133,7 +142,7 @@ impl Server {
             Request::Discover => value(oracle::OracleSource::new(self.connection()?).discover()?),
             Request::Analyze => value(oracle::OracleSource::new(self.connection()?).analyze()?),
             Request::OpenScan => {
-                if self.scan.is_some() || self.restore.is_some() {
+                if self.busy() {
                     return Err(Error::Archive("session already opened"));
                 }
                 let scan = archive::OracleArchive::connect(self.connection()?)?;
@@ -236,8 +245,25 @@ impl Server {
                 self.restore()?.finish(completed)?;
                 value(())
             }
+            Request::DeleteOpen(spec) => {
+                if self.busy() {
+                    return Err(Error::Archive("session already opened"));
+                }
+                self.deletion = Some(delete::DeleteSession::open(self.connection()?, spec)?);
+                value(())
+            }
+            Request::DeleteBatch { rows } => value(
+                self.deletion
+                    .as_mut()
+                    .ok_or(Error::Archive("deletion not open"))?
+                    .batch(&rows)?,
+            ),
             Request::Close | Request::Cancel => {
                 // Dropping a session rolls back anything uncommitted.
+                if let Some(deletion) = self.deletion.as_mut() {
+                    deletion.abort();
+                }
+                self.deletion = None;
                 self.scan = None;
                 self.restore = None;
                 self.connection = None;
@@ -278,10 +304,15 @@ async fn serve() -> runtime::Result<()> {
         )?,
     };
     let features = BTreeSet::from(["oracle-text-v1".into()]);
+    let optional = ["verified-delete-v1"];
     let hello = Hello {
         protocol: CURRENT,
         connector: pin,
-        features: features.clone(),
+        features: features
+            .iter()
+            .cloned()
+            .chain(optional.map(str::to_owned))
+            .collect(),
         required_host_features: features,
         capabilities: Capabilities {
             source: Some(SourceCapabilities {
@@ -335,6 +366,9 @@ async fn serve() -> runtime::Result<()> {
             result
         };
         let failed = result.is_err();
+        if failed && let Some(deletion) = server.deletion.as_mut() {
+            deletion.abort();
+        }
         tokio::time::timeout(
             std::time::Duration::from_secs(30),
             transport::send(

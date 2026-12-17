@@ -187,9 +187,10 @@ coldctl source test sales
 ```
 
 - **This release:** test, discovery with foreign keys, analysis, archive with
-  resume and verification, and read-back-verified restore into a separate
-  database. Verified deletion, table groups, recurring archives, live values and
-  outcomes are not available for Oracle yet and are refused before any change.
+  resume and verification, read-back-verified restore into a separate database,
+  and verified deletion of single tables ([DELETION.md](DELETION.md#oracle)).
+  Table groups, recurring archives, live values and outcomes are not available
+  for Oracle yet and are refused before any change.
 - **Connection:** the URL path is the service name (for example `ORCLPDB1` or
   `FREEPDB1`). `--url-env` takes a full URL including the password.
 - **TLS:** required by default (`sslmode=require`) over TCPS, with the server
@@ -198,7 +199,9 @@ coldctl source test sales
   must be added to the operating system trust store; `--tls-ca-env` is refused
   for Oracle. `sslmode=disable` connects over plain TCP.
 - **Privileges:** reading needs `CREATE SESSION` and `SELECT` on the archived
-  table. Restore needs `CREATE SESSION`, `CREATE TABLE` and a tablespace quota in
+  table. Deletion also needs `DELETE` on the table and `SELECT` on `DBA_TRIGGERS`
+  and `DBA_CONSTRAINTS` (for example `SELECT_CATALOG_ROLE`), and refuses tables
+  with triggers or any incoming foreign key. Restore needs `CREATE SESSION`, `CREATE TABLE` and a tablespace quota in
   a database other than the source. Discovery shows tables in non-Oracle-maintained
   schemas that the login can see.
 - **Tables:** an ordinary heap or index-organized table with one enabled,

@@ -72,6 +72,33 @@ count as absent. The rows stay locked until `COMMIT`, so a deferral cannot race
 an update. Live values need `DELETE` on the table and `VIEW DEFINITION` already at
 export, and refuse tables with triggers or any incoming foreign key.
 
+## Oracle
+
+Oracle verified deletion uses one READ COMMITTED transaction per bounded batch (at
+most 400 keys). It first locks the batch's archived keys with
+`SELECT ... FOR UPDATE WAIT`, waiting at most the lock timeout (rounded up to whole
+seconds) for application transactions before the batch fails with nothing
+deleted. Under those row locks each batch rechecks source identity (DBID, unique
+database name and container), columns, primary key and object ID, then refuses the
+batch if the table has any trigger or any incoming foreign key, including
+`ON DELETE CASCADE` and `SET NULL`. Oracle hides other schemas' triggers and
+constraints from the `ALL_` views, so these checks read `DBA_TRIGGERS` and
+`DBA_CONSTRAINTS` and deletion is refused when the login cannot. Only locked rows
+whose complete values match the archive are deleted; any mismatch rolls back the
+batch, and missing rows are counted as absent for safe replay. Triggers and
+foreign keys are checked again after the `DELETE`, before `COMMIT`.
+
+Grant the deleting login `CREATE SESSION`, `SELECT` and `DELETE` on the table, and
+read access to the two dictionary views, for example:
+
+```sql
+GRANT CREATE SESSION TO coldctl_deleter;
+GRANT SELECT, DELETE ON sales.orders TO coldctl_deleter;
+GRANT SELECT_CATALOG_ROLE TO coldctl_deleter;
+```
+
+Table groups and live values are not available for Oracle yet.
+
 ## Coordinated MySQL and PostgreSQL policies
 
 Create one retention policy per table, including every incoming child table.

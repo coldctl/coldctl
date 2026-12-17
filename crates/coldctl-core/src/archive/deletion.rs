@@ -70,7 +70,10 @@ async fn run_verified(
             "live deletion requires a single PostgreSQL or SQL Server table",
         ));
     }
-    if !matches!(engine, "postgres" | "mysql" | "mongodb" | "sqlserver") {
+    if !matches!(
+        engine,
+        "postgres" | "mysql" | "mongodb" | "sqlserver" | "oracle"
+    ) {
         return Err(Error::Archive(
             "archive engine does not support verified source deletion",
         ));
