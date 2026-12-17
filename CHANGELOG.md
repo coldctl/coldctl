@@ -3,26 +3,29 @@
 User-facing changes in each release. The release workflow copies the matching
 section into the GitHub release notes.
 
-## Unreleased
+## v0.1.6
 
 ### New
 
 - **Oracle sources.** `coldctl source add oracle` and the separate signed
-  `coldctl-connector-oracle` support Oracle Database 19c, 21c and 23ai over TLS
-  verified against the operating system trust store: test, discovery with
-  foreign keys, analysis from existing optimizer statistics, archive with resume
-  and verification, and read-back-verified restore into a separate database.
-  The package includes Oracle Instant Client Basic Light, unmodified, with
-  Oracle's license. Archives use manifest format 6.
-- **Verified deletion for Oracle.** `coldctl archive delete` locks each batch's
-  archived keys with a bounded `FOR UPDATE WAIT`, compares every row with the
-  verified archive, and refuses tables with triggers or incoming foreign keys,
-  checked through `DBA_TRIGGERS` and `DBA_CONSTRAINTS`.
-- **Oracle at parity with PostgreSQL and SQL Server.** Parent-child table groups
-  (child selection in session-private temporary tables; parents deleted only when
-  every incoming key is `ON DELETE NO ACTION`), live values with deferral of
-  changed rows, recurring archives, and measured outcomes with online
-  `SHRINK SPACE` reclaim.
+  `coldctl-connector-oracle` support Oracle Database 19c, 21c and 23ai
+  (qualified on 21c and 23ai) with the same features as PostgreSQL and SQL
+  Server: test, discovery with foreign keys, analysis from existing optimizer
+  statistics, archive with resume and verification, read-back-verified restore
+  into a separate database, verified deletion, parent-child table groups, live
+  values, recurring archives, and measured outcomes with online `SHRINK SPACE`
+  reclaim. Connections use TCPS verified against the operating system trust
+  store by default. The package includes Oracle Instant Client Basic Light,
+  unmodified and with Oracle's license, so nothing else is installed from
+  Oracle; Linux needs the system `libaio` package. Archives use manifest
+  format 6, which Archive Gateway serves.
+- **Oracle deletion rules.** Each batch locks its archived keys with a bounded
+  `FOR UPDATE WAIT` and deletes only rows that match the verified archive.
+  Triggers and incoming foreign keys are checked through `DBA_TRIGGERS` and
+  `DBA_CONSTRAINTS` (for example `SELECT_CATALOG_ROLE`). A group parent with
+  incoming keys is deleted only when every key is `ON DELETE NO ACTION`; child
+  selection needs the `CREATE TABLE` privilege for session-private temporary
+  tables. See DELETION.md.
 
 ### Changed
 
