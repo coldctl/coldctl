@@ -276,6 +276,7 @@ pub fn host_features() -> std::collections::BTreeSet<String> {
         "mysql-text-v1",
         "mongodb-bson-v1",
         "sqlserver-text-v1",
+        "oracle-text-v1",
         "safe-diagnostics-v1",
     ]
     .into_iter()
@@ -290,6 +291,8 @@ pub fn engine_features(engine: &str) -> std::collections::BTreeSet<String> {
         "mysql-text-v1"
     } else if engine == "sqlserver" {
         "sqlserver-text-v1"
+    } else if engine == "oracle" {
+        "oracle-text-v1"
     } else {
         "legacy-postgres-v2"
     }
@@ -301,6 +304,7 @@ fn connector_variable(engine: &str) -> &'static str {
         "mysql" => "COLDCTL_MYSQL_CONNECTOR",
         "mongodb" => "COLDCTL_MONGODB_CONNECTOR",
         "sqlserver" => "COLDCTL_SQLSERVER_CONNECTOR",
+        "oracle" => "COLDCTL_ORACLE_CONNECTOR",
         _ => "COLDCTL_POSTGRES_CONNECTOR",
     }
 }

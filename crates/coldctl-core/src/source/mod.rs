@@ -2,6 +2,7 @@ use crate::archive::key::ArchiveKey;
 pub mod config;
 pub mod connector;
 pub mod mysql_types;
+pub mod oracle_types;
 pub mod postgres;
 pub mod postgres_archive;
 pub mod postgres_restore;
@@ -19,12 +20,15 @@ pub fn native_type(kind: &str) -> bool {
     kind.starts_with("mysql:")
         || kind.starts_with("mongodb:")
         || kind.starts_with(sqlserver_types::PREFIX)
+        || kind.starts_with(oracle_types::PREFIX)
 }
 
 /// Durable integer cursor for an archived key value of the given native type.
 pub fn key_cursor(kind: &str, value: &str) -> Result<i64, Error> {
     if kind.starts_with(sqlserver_types::PREFIX) {
         sqlserver_types::cursor(kind, value)
+    } else if kind.starts_with(oracle_types::PREFIX) {
+        oracle_types::cursor(kind, value)
     } else {
         mysql_types::cursor(kind, value)
     }

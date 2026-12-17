@@ -12,10 +12,10 @@ pub struct Args {
     /// Unique local source name (ASCII letters, digits, hyphens, underscores).
     #[arg(long)]
     name: String,
-    /// Environment variable containing a PEM CA bundle for PostgreSQL/MySQL/MongoDB/SQL Server certificate validation.
+    /// Environment variable containing a PEM CA bundle for PostgreSQL/MySQL/MongoDB/SQL Server/Oracle certificate validation.
     #[arg(long)]
     tls_ca_env: Option<String>,
-    /// Password-free postgres://, mysql://, mongodb:// or sqlserver:// URL; supports sslmode=require|disable.
+    /// Password-free postgres://, mysql://, mongodb://, sqlserver:// or oracle:// URL; supports sslmode=require|disable.
     #[arg(long)]
     url: Option<String>,
     /// Name of an environment variable holding the full URL; its value is never stored.
@@ -175,6 +175,8 @@ fn run_with(
                 SourceConnection::from_mysql_url_env(variable)?
             } else if engine == "sqlserver" {
                 SourceConnection::from_sqlserver_url_env_with_auth(variable, auth)?
+            } else if engine == "oracle" {
+                SourceConnection::from_oracle_url_env(variable)?
             } else {
                 SourceConnection::from_url_env(variable)?
             }

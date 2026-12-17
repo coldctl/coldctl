@@ -85,7 +85,7 @@ fn load(directory: &Path) -> Result<Loaded, Error> {
     }
     let version: Version =
         serde_json::from_slice(&bytes).map_err(|_| Error::Archive("invalid archive manifest"))?;
-    if !matches!(version.format_version, 2..=5) {
+    if !matches!(version.format_version, 2..=6) {
         return Err(Error::Archive(
             "unsupported manifest version; standalone recovery supports formats 2 to 5",
         ));
@@ -121,6 +121,12 @@ fn load(directory: &Path) -> Result<Loaded, Error> {
                 .connector_pin
                 .as_ref()
                 .is_some_and(|p| p.id == "sqlserver")
+        || (manifest.format_version == 6)
+            != manifest
+                .plan
+                .connector_pin
+                .as_ref()
+                .is_some_and(|p| p.id == "oracle")
         || manifest.upper_key.is_some_and(|key| {
             (manifest.format_version == 4) != matches!(key, super::key::ArchiveKey::ObjectId(_))
         })
@@ -150,6 +156,8 @@ fn load(directory: &Path) -> Result<Loaded, Error> {
                     crate::source::mysql_types::parts(&c.postgres_type).is_ok()
                 } else if manifest.format_version == 5 {
                     crate::source::sqlserver_types::parts(&c.postgres_type).is_ok()
+                } else if manifest.format_version == 6 {
+                    crate::source::oracle_types::parts(&c.postgres_type).is_ok()
                 } else {
                     crate::source::postgres_archive::supported(&c.postgres_type)
                 })
@@ -168,6 +176,8 @@ fn load(directory: &Path) -> Result<Loaded, Error> {
             crate::source::mysql_types::integer(&key.postgres_type)
         } else if manifest.format_version == 5 {
             crate::source::sqlserver_types::integer(&key.postgres_type)
+        } else if manifest.format_version == 6 {
+            crate::source::oracle_types::integer(&key.postgres_type)
         } else {
             matches!(key.postgres_type.as_str(), "int2" | "int4" | "int8")
         })

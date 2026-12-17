@@ -15,6 +15,7 @@ pub async fn run(
         "mysql" => "MySQL",
         "mongodb" => "MongoDB",
         "sqlserver" => "SQL Server",
+        "oracle" => "Oracle",
         _ => "PostgreSQL",
     };
     let info = ConnectorSource::in_state(source.connection, paths)

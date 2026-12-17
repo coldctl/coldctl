@@ -190,24 +190,27 @@ impl PostgresArchive {
             )
             .await?;
         plan.connector_pin = Some(client.pin.clone());
-        let valid_columns = match client.pin.id.as_str() {
-            "postgres" => plan
-                .columns
-                .iter()
-                .all(|column| supported(&column.postgres_type)),
-            "mysql" => plan
-                .columns
-                .iter()
-                .all(|column| crate::source::mysql_types::parts(&column.postgres_type).is_ok()),
-            "sqlserver" => plan
-                .columns
-                .iter()
-                .all(|column| crate::source::sqlserver_types::parts(&column.postgres_type).is_ok()),
-            "mongodb" => {
-                plan.columns == crate::format::bson::columns() && plan.primary_key == "_id"
-            }
-            _ => false,
-        };
+        let valid_columns =
+            match client.pin.id.as_str() {
+                "postgres" => plan
+                    .columns
+                    .iter()
+                    .all(|column| supported(&column.postgres_type)),
+                "mysql" => plan
+                    .columns
+                    .iter()
+                    .all(|column| crate::source::mysql_types::parts(&column.postgres_type).is_ok()),
+                "sqlserver" => plan.columns.iter().all(|column| {
+                    crate::source::sqlserver_types::parts(&column.postgres_type).is_ok()
+                }),
+                "oracle" => plan.columns.iter().all(|column| {
+                    crate::source::oracle_types::parts(&column.postgres_type).is_ok()
+                }),
+                "mongodb" => {
+                    plan.columns == crate::format::bson::columns() && plan.primary_key == "_id"
+                }
+                _ => false,
+            };
         if plan.columns.is_empty() || !valid_columns {
             return Err(Error::Archive(
                 "connector returned incompatible archive columns",

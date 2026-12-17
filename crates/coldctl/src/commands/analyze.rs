@@ -433,6 +433,13 @@ fn wording(engine: &str) -> Wording {
             reclaim: "an index rebuild, DBCC SHRINKFILE or a resize",
             indexes: "Leading rowstore indexes",
         },
+        "oracle" => Wording {
+            size: "table + LOB + indexes",
+            data: "Table/LOB",
+            statistics: "optimizer statistics histograms",
+            reclaim: "ALTER TABLE ... SHRINK SPACE, MOVE ONLINE or a resize",
+            indexes: "Leading B-tree indexes",
+        },
         "mysql" => Wording {
             size: "data + indexes",
             data: "Data",

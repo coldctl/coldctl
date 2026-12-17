@@ -89,7 +89,9 @@ impl Package {
         {
             return Err(fail("packages require canonical stable semantic versions"));
         }
-        if !["postgres", "mysql", "mongodb", "sqlserver", "s3"].contains(&self.pin().id.as_str()) {
+        if !["postgres", "mysql", "mongodb", "sqlserver", "oracle", "s3"]
+            .contains(&self.pin().id.as_str())
+        {
             return Err(fail("unsupported official connector ID"));
         }
         if !PLATFORMS.contains(&self.platform.as_str()) {
