@@ -13,8 +13,8 @@ pub fn sample(paths: &StatePaths, monitor: &Monitor) -> Result<String> {
         r.get(0)
     })?;
     ensure!(
-        (17..=21).contains(&schema),
-        "monitoring supports schemas 17 through 21; use a matching agent and run coldctl init after stopping workers"
+        (17..=22).contains(&schema),
+        "monitoring supports schemas 17 through 22; use a matching agent and run coldctl init after stopping workers"
     );
     let journal_end: i64 = tx.query_row(
         "SELECT COALESCE((SELECT seq FROM sqlite_sequence WHERE name='operational_events'),0)",

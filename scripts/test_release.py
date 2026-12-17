@@ -14,8 +14,8 @@ import release
 class ReleaseTests(unittest.TestCase):
     def test_connector_count_follows_shipped_components(self):
         # One signed catalog per connector per platform; adding an engine must not need another edit.
-        self.assertEqual(release.CONNECTORS, ('coldctl-connector-postgres', 'coldctl-connector-mysql', 'coldctl-connector-mongodb', 'coldctl-connector-sqlserver'))
-        self.assertEqual(len(release.CONNECTORS) * len(release.PLATFORMS), 8)
+        self.assertEqual(release.CONNECTORS, ('coldctl-connector-postgres', 'coldctl-connector-mysql', 'coldctl-connector-mongodb', 'coldctl-connector-sqlserver', 'coldctl-connector-oracle'))
+        self.assertEqual(len(release.CONNECTORS) * len(release.PLATFORMS), 10)
         workflow = (Path(__file__).resolve().parents[1] / '.github/workflows/release.yml').read_text()
         for connector in release.CONNECTORS:
             self.assertIn('--component ' + connector, workflow)
@@ -166,7 +166,7 @@ class ReleaseTests(unittest.TestCase):
                     else:
                         release.smoke_registry(work, '1.2.3', root, work, work)
                         installs = [c.args[0][5] for c in run.call_args_list if 'install' in c.args[0]]
-                        self.assertEqual(installs, ['postgres', 'mysql', 'mongodb', 'sqlserver'])
+                        self.assertEqual(installs, ['postgres', 'mysql', 'mongodb', 'sqlserver', 'oracle'])
                         self.assertEqual(run.call_args.args[0][-1], 'doctor')
 
 

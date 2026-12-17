@@ -249,6 +249,12 @@ impl Server {
 fn main() {
     // Before any thread exists: may re-execute with the bundled Instant Client.
     client::prepare();
+    // Packaging smoke test: load the bundled Instant Client, print nothing, exit.
+    if std::env::args().nth(1).as_deref() == Some("--check-client") {
+        let loaded = client::init().is_ok();
+        client::cleanup();
+        std::process::exit(if loaded { 0 } else { 1 });
+    }
     let runtime = match tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()

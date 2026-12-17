@@ -29,9 +29,19 @@ def package_inputs(root):
     return included, [name for name in OPTIONAL_GUIDES if name not in included]
 
 
-def populate_package(folder, binary, root, info):
+def populate_package(folder, binary, root, info, client=None):
     included, omitted = package_inputs(root)
     shutil.copy2(binary, folder / binary.name)
+    if client is not None:
+        # Oracle Instant Client, unmodified, with Oracle's license (see oracle_client.py).
+        target = folder / "instantclient"
+        target.mkdir()
+        for file in sorted(client.iterdir()):
+            if not file.is_file() or file.is_symlink():
+                raise ValueError("Instant Client inputs must be regular files: " + file.name)
+            shutil.copy2(file, target / file.name)
+        if not (target / "BASIC_LITE_LICENSE").is_file():
+            raise ValueError("Instant Client license missing")
     for name in included:
         shutil.copy2(root / name, folder / name)
     info = dict(info, included_documents=included, omitted_optional_guides=omitted)
@@ -59,7 +69,8 @@ def main():
     parser.add_argument("--check-inputs", action="store_true", help="Validate package documentation without building or publishing")
     parser.add_argument("--target", required=False, choices=["x86_64-pc-windows-msvc", "x86_64-unknown-linux-gnu", "aarch64-apple-darwin"])
     parser.add_argument("--require-clean", action="store_true")
-    parser.add_argument("--component", choices=["coldctl", "coldctl-connector-postgres", "coldctl-connector-mysql", "coldctl-connector-mongodb", "coldctl-connector-sqlserver"], default="coldctl")
+    parser.add_argument("--component", choices=["coldctl", "coldctl-connector-postgres", "coldctl-connector-mysql", "coldctl-connector-mongodb", "coldctl-connector-sqlserver", "coldctl-connector-oracle"], default="coldctl")
+    parser.add_argument("--client-dir", type=Path, help="Oracle Instant Client files from scripts/oracle_client.py (Oracle connector only)")
     args = parser.parse_args()
     included, omitted = package_inputs(ROOT)
     if omitted: print("Optional guides not bundled: " + ", ".join(omitted))
@@ -67,6 +78,8 @@ def main():
         print("Package inputs verified; no build or publication performed")
         return
     if args.target is None: parser.error("--target is required for packaging")
+    if (args.component == "coldctl-connector-oracle") != (args.client_dir is not None):
+        parser.error("--client-dir is required for, and only for, coldctl-connector-oracle")
     version = tomllib.loads((ROOT / "Cargo.toml").read_text())["workspace"]["package"]["version"]
     dirty = bool(run("git", "status", "--porcelain"))
     if args.require_clean and dirty:
@@ -98,7 +111,7 @@ def main():
                 "lockfile_sha256": hashlib.sha256((ROOT / "Cargo.lock").read_bytes()).hexdigest(),
                 "binary_sha256": hashlib.sha256(binary.read_bytes()).hexdigest(),
                 "github_run_id": os.environ.get("GITHUB_RUN_ID"), "state_schema": 17, "manifest_formats": [2,3,4]}
-        populate_package(folder, binary, ROOT, info)
+        populate_package(folder, binary, ROOT, info, args.client_dir)
         if extension == ".zip":
             with zipfile.ZipFile(archive, "x", zipfile.ZIP_DEFLATED) as z:
                 for file in sorted(folder.rglob("*")):

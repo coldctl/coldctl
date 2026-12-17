@@ -14,6 +14,8 @@ use std::sync::OnceLock;
 
 const PRIVATE: &str = "COLDCTL_ORACLE_PRIVATE_DIR";
 const CLIENT_DIR: &str = "instantclient";
+#[cfg(target_os = "linux")]
+const VERSIONED: &str = "libclntsh.so.23.1";
 
 fn bundled() -> Option<PathBuf> {
     let dir = std::env::current_exe().ok()?.parent()?.join(CLIENT_DIR);
@@ -25,9 +27,46 @@ pub fn private_dir() -> Option<PathBuf> {
     std::env::var_os(PRIVATE).map(PathBuf::from)
 }
 
+const PREFIX: &str = "coldctl-oracle-";
+
+/// The host may stop a connector without letting it clean up, so each start removes
+/// private directories left by connector processes that no longer exist.
+fn sweep() {
+    let Ok(entries) = std::fs::read_dir(std::env::temp_dir()) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(rest) = name.to_str().and_then(|n| n.strip_prefix(PREFIX)) else {
+            continue;
+        };
+        let Some(pid) = rest.split('-').next().and_then(|p| p.parse::<u32>().ok()) else {
+            continue;
+        };
+        let Ok(metadata) = entry.metadata() else {
+            continue;
+        };
+        if !metadata.is_dir() || pid == std::process::id() {
+            continue;
+        }
+        #[cfg(target_os = "linux")]
+        let gone = !std::path::Path::new(&format!("/proc/{pid}")).exists();
+        #[cfg(not(target_os = "linux"))]
+        let gone = metadata
+            .modified()
+            .ok()
+            .and_then(|m| m.elapsed().ok())
+            .is_some_and(|age| age > std::time::Duration::from_secs(86_400));
+        if gone {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
 fn private_config() -> std::io::Result<tempfile::TempDir> {
+    sweep();
     let dir = tempfile::Builder::new()
-        .prefix("coldctl-oracle")
+        .prefix(&format!("{PREFIX}{}-", std::process::id()))
         .tempdir()?;
     std::fs::write(
         dir.path().join("sqlnet.ora"),
@@ -49,12 +88,13 @@ pub fn prepare() {
     let Ok(private) = private_config() else {
         return;
     };
-    let mut path = vec![client];
+    // Packages hold no links: ODPI-C opens `libclntsh.so`, the library itself is
+    // shipped under its versioned name.
+    let _ = std::os::unix::fs::symlink(client.join(VERSIONED), private.path().join("libclntsh.so"));
     if let Some(aio) = libaio_t64_only() {
-        if std::os::unix::fs::symlink(&aio, private.path().join("libaio.so.1")).is_ok() {
-            path.push(private.path().to_path_buf());
-        }
+        let _ = std::os::unix::fs::symlink(&aio, private.path().join("libaio.so.1"));
     }
+    let path = [client, private.path().to_path_buf()];
     let Ok(exe) = std::env::current_exe() else {
         return;
     };
@@ -111,10 +151,10 @@ fn libaio_t64_only() -> Option<PathBuf> {
 
 /// Remove the private directory; called when the protocol loop ends.
 pub fn cleanup() {
-    if let Some(dir) = private_dir() {
-        if dir.starts_with(std::env::temp_dir()) {
-            let _ = std::fs::remove_dir_all(dir);
-        }
+    if let Some(dir) = private_dir()
+        && dir.starts_with(std::env::temp_dir())
+    {
+        let _ = std::fs::remove_dir_all(dir);
     }
 }
 
@@ -125,15 +165,17 @@ static INIT: OnceLock<bool> = OnceLock::new();
 pub fn init() -> Result<(), Error> {
     let ok = *INIT.get_or_init(|| {
         let mut params = oracle::InitParams::new();
-        if let Some(dir) = bundled() {
-            if params.oracle_client_lib_dir(dir).is_err() {
-                return false;
-            }
+        // On Linux the private directory holds the libclntsh.so link to the bundled client.
+        let linked = private_dir().filter(|d| d.join("libclntsh.so").exists());
+        if let Some(dir) = linked.or_else(bundled)
+            && params.oracle_client_lib_dir(dir).is_err()
+        {
+            return false;
         }
-        if let Some(dir) = private_dir() {
-            if params.oracle_client_config_dir(dir).is_err() {
-                return false;
-            }
+        if let Some(dir) = private_dir()
+            && params.oracle_client_config_dir(dir).is_err()
+        {
+            return false;
         }
         params.default_driver_name("coldctl").is_ok() && params.init().is_ok()
     });

@@ -68,7 +68,7 @@ impl OracleArchive {
         c.validate()?;
         // Oracle reads never wait for row locks; row locking (deletion) waits at most
         // this many whole seconds. Each call is bounded by the host deadline.
-        self.lock_wait_seconds = c.lock_timeout_ms.div_ceil(1000).clamp(1, 60) as u32;
+        self.lock_wait_seconds = c.lock_timeout_ms.div_ceil(1000).clamp(1, 60);
         Ok(())
     }
     pub fn plan(

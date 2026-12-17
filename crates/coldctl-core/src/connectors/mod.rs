@@ -335,7 +335,19 @@ fn verify_files(store: &Store, p: &Package) -> Result<PathBuf> {
     }
     let directory = store.directory(p);
     fs_security::check(&directory)?;
-    if std::fs::read_dir(&directory).map_err(io)?.count() != p.files.len() {
+    let client = p
+        .files
+        .iter()
+        .filter(|f| model::client_file(&f.name))
+        .count();
+    let top = p.files.len() - client + usize::from(client > 0);
+    if std::fs::read_dir(&directory).map_err(io)?.count() != top
+        || (client > 0 && {
+            let folder = directory.join(model::CLIENT_DIR);
+            fs_security::check(&folder)?;
+            std::fs::read_dir(&folder).map_err(io)?.count() != client
+        })
+    {
         return Err(fail(
             "installed connector file set differs from approved package",
         ));
@@ -425,6 +437,12 @@ async fn install_inner(
                 .map_err(|_| fail("package target verification failed"))?
                 .ok_or(fail("package target missing"))?;
             futures_util::pin_mut!(stream);
+            if model::client_file(&entry.name) {
+                let folder = temp.path().join(model::CLIENT_DIR);
+                if !folder.exists() {
+                    fs_security::create_dir(&folder)?;
+                }
+            }
             let path = temp.path().join(&entry.name);
             let mut file = private_file(&path)?;
             let mut hash = Sha256::new();
@@ -597,6 +615,11 @@ pub fn remove(paths: &StatePaths, id: &str, version: &str) -> Result<()> {
         if path.exists() {
             std::fs::remove_file(path).map_err(io)?;
         }
+    }
+    let folder = directory.join(model::CLIENT_DIR);
+    if p.files.iter().any(|f| model::client_file(&f.name)) && folder.exists() {
+        fs_security::check(&folder)?;
+        std::fs::remove_dir(folder).map_err(io)?;
     }
     std::fs::remove_dir(directory).map_err(io)?;
     Ok(())

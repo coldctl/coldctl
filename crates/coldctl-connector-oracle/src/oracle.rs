@@ -610,11 +610,14 @@ pub(crate) fn histogram_steps(
     points: &[(f64, f64, f64)],
 ) -> Option<Vec<(Option<f64>, f64, f64)>> {
     let non_null = rows - nulls;
-    if !(non_null > 0.0) || points.len() < 2 && kind != "FREQUENCY" && kind != "TOP-FREQUENCY" {
+    if non_null.is_nan()
+        || non_null <= 0.0
+        || (points.len() < 2 && kind != "FREQUENCY" && kind != "TOP-FREQUENCY")
+    {
         return None;
     }
     let total = points.last()?.0;
-    if !(total > 0.0) {
+    if total.is_nan() || total <= 0.0 {
         return None;
     }
     let scale = non_null / total;
