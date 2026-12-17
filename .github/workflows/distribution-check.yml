@@ -47,9 +47,12 @@ jobs:
           if [[ "$RUNNER_OS" == "Linux" ]]; then sudo apt-get install -y -qq libaio1t64; fi
           mkdir "$RUNNER_TEMP/oracle-package"
           cd "$RUNNER_TEMP/oracle-package"
-          # find, not ls: one of the two extensions never exists, and the shell runs with pipefail.
-          package=$(find "$GITHUB_WORKSPACE/target/packages" -maxdepth 1 -name 'coldctl-connector-oracle-*' \( -name '*.tar.gz' -o -name '*.zip' \) | head -1)
-          test -n "$package"
+          # One of the two extensions never exists; nullglob drops it (the shell runs with
+          # pipefail, and Windows may resolve find to find.exe).
+          shopt -s nullglob
+          packages=("$GITHUB_WORKSPACE"/target/packages/coldctl-connector-oracle-*.tar.gz "$GITHUB_WORKSPACE"/target/packages/coldctl-connector-oracle-*.zip)
+          test "${#packages[@]}" -eq 1
+          package="${packages[0]}"
           if [[ "$package" == *.zip ]]; then unzip -q "$package"; else tar xzf "$package"; fi
           ./coldctl-connector-oracle-*/coldctl-connector-oracle* --check-client
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
