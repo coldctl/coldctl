@@ -53,7 +53,8 @@ jobs:
           packages=("$GITHUB_WORKSPACE"/target/packages/coldctl-connector-oracle-*.tar.gz "$GITHUB_WORKSPACE"/target/packages/coldctl-connector-oracle-*.zip)
           test "${#packages[@]}" -eq 1
           package="${packages[0]}"
-          if [[ "$package" == *.zip ]]; then unzip -q "$package"; else tar xzf "$package"; fi
+          # Python is set up on both runners; Git Bash on Windows has no unzip.
+          python -c "import shutil, sys; shutil.unpack_archive(sys.argv[1])" "$package"
           ./coldctl-connector-oracle-*/coldctl-connector-oracle* --check-client
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
