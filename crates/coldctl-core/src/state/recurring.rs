@@ -95,11 +95,11 @@ pub fn create(
     let d = super::destinations::show(paths, &p.destination)?;
     if !matches!(
         s.source_type.as_str(),
-        "postgres" | "mysql" | "mongodb" | "sqlserver"
+        "postgres" | "mysql" | "mongodb" | "sqlserver" | "oracle"
     ) || !matches!(d.destination_type.as_str(), "s3" | "azure" | "gcs")
     {
         return Err(Error::Archive(
-            "recurring supports PostgreSQL, MySQL, MongoDB or SQL Server to S3, Azure Blob or Google Cloud Storage",
+            "recurring supports PostgreSQL, MySQL, MongoDB, SQL Server or Oracle to S3, Azure Blob or Google Cloud Storage",
         ));
     }
     if matches!(s.source_type.as_str(), "mysql" | "mongodb")
@@ -109,15 +109,15 @@ pub fn create(
             "MySQL and MongoDB recurring require a quiescent source for each complete cycle",
         ));
     }
-    // SQL Server deletion fails closed on changed rows unless live values defer them.
-    if s.source_type == "sqlserver"
+    // SQL Server and Oracle deletion fails closed on changed rows unless live values defer them.
+    if matches!(s.source_type.as_str(), "sqlserver" | "oracle")
         && !matches!(
             options.source_stability,
             SourceStability::QuiescentCopy | SourceStability::LiveValues
         )
     {
         return Err(Error::Archive(
-            "SQL Server recurring requires quiescent-copy or live-values for each complete cycle",
+            "SQL Server and Oracle recurring require quiescent-copy or live-values for each complete cycle",
         ));
     }
     ensure_prior_deleted(paths, &p.id)?;
@@ -278,7 +278,7 @@ pub(crate) fn guard_plan(
         super::sources::show(paths, &plan.policy.source)?
             .source_type
             .as_str(),
-        "mysql" | "sqlserver"
+        "mysql" | "sqlserver" | "oracle"
     ) {
         cutoff
             .strip_suffix('Z')

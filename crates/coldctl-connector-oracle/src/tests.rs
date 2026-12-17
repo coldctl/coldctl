@@ -44,29 +44,40 @@ fn failures_keep_specific_kinds_across_the_connector_transport() {
 }
 
 #[test]
-fn live_values_groups_and_outcomes_are_refused_until_supported() {
+fn sessions_are_required_and_parity_errors_keep_their_kinds() {
     let mut server = Server::default();
-    assert!(matches!(
-        server.dispatch(Request::DeleteBatch { rows: vec![] }),
-        Err(Error::Archive(m)) if m == "deletion not open"
-    ));
-    assert_eq!(
-        classify(&Error::Archive(delete::INCOMING_FK)),
-        runtime::Error::IncomingForeignKey
-    );
-    assert_eq!(
-        classify(&Error::Archive(delete::CATALOG)),
-        runtime::Error::Permission
-    );
     for request in [
-        Request::ParentSelectionFinish,
+        Request::DeleteBatch { rows: vec![] },
         Request::DeleteBatchLiveV1 { rows: vec![] },
     ] {
-        assert!(matches!(server.dispatch(request), Err(Error::Archive(m)) if m == NOT_YET));
+        assert!(
+            matches!(server.dispatch(request), Err(Error::Archive(m)) if m == "deletion not open")
+        );
+    }
+    assert!(matches!(
+        server.dispatch(Request::ParentSelectionFinish),
+        Err(Error::Archive(m)) if m == "scan not open"
+    ));
+    for message in [
+        delete::INCOMING_FK,
+        delete::CASCADING_FK,
+        oracle::CHILD_FOUND,
+    ] {
+        assert_eq!(
+            classify(&Error::Archive(message)),
+            runtime::Error::IncomingForeignKey
+        );
+    }
+    for message in [delete::CATALOG, selection::PRIVILEGE] {
+        assert_eq!(
+            classify(&Error::Archive(message)),
+            runtime::Error::Permission,
+            "{message}"
+        );
     }
 }
 
-fn suffix() -> String {
+pub(crate) fn suffix() -> String {
     format!(
         "{:x}",
         std::time::SystemTime::now()
@@ -77,24 +88,24 @@ fn suffix() -> String {
     )
 }
 
-fn admin(variable: &str) -> (SourceConnection, Conn) {
+pub(crate) fn admin(variable: &str) -> (SourceConnection, Conn) {
     let config = SourceConnection::from_oracle_url_env(variable.into()).unwrap();
     let conn = oracle::connect(&config.resolve().unwrap()).unwrap();
     (config, conn)
 }
 
-fn run(conn: &Conn, sql: &str) {
+pub(crate) fn run(conn: &Conn, sql: &str) {
     conn.execute(sql, &[]).unwrap();
     conn.commit().unwrap();
 }
 
-fn scalar(conn: &Conn, sql: &str) -> i64 {
+pub(crate) fn scalar(conn: &Conn, sql: &str) -> i64 {
     oracle::integer(&conn.first(sql, &[]).unwrap().unwrap(), 0)
         .unwrap()
         .unwrap()
 }
 
-fn run_options(max: Option<u64>) -> executor::RunOptions {
+pub(crate) fn run_options(max: Option<u64>) -> executor::RunOptions {
     executor::RunOptions {
         source_stability: planner::SourceStability::QuiescentCopy,
         allow_repeat: false,
@@ -468,7 +479,7 @@ async fn archive_resume_restore() {
     run(&target_admin, &format!("DROP USER {} CASCADE", q(&writer)));
 }
 
-fn delete_options(max_batches: Option<u64>) -> coldctl_core::archive::deletion::Options {
+pub(crate) fn delete_options(max_batches: Option<u64>) -> coldctl_core::archive::deletion::Options {
     coldctl_core::archive::deletion::Options {
         confirm_delete: true,
         confirm_original_source: true,

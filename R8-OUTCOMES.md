@@ -2,6 +2,7 @@
 
 SQL Server sources record the same before/after observations and use an online
 `REORGANIZE` for `archive reclaim`; see [CONNECTORS.md](CONNECTORS.md#sql-server).
+Oracle sources use `SHRINK SPACE`; see [CONNECTORS.md](CONNECTORS.md#oracle).
 This document describes PostgreSQL.
 
 Target: local/self-hosted PostgreSQL 16+ first. Managed-cloud disk checks and provider

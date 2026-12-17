@@ -17,8 +17,12 @@ section into the GitHub release notes.
 - **Verified deletion for Oracle.** `coldctl archive delete` locks each batch's
   archived keys with a bounded `FOR UPDATE WAIT`, compares every row with the
   verified archive, and refuses tables with triggers or incoming foreign keys,
-  checked through `DBA_TRIGGERS` and `DBA_CONSTRAINTS`. Table groups, live
-  values and outcomes for Oracle follow.
+  checked through `DBA_TRIGGERS` and `DBA_CONSTRAINTS`.
+- **Oracle at parity with PostgreSQL and SQL Server.** Parent-child table groups
+  (child selection in session-private temporary tables; parents deleted only when
+  every incoming key is `ON DELETE NO ACTION`), live values with deferral of
+  changed rows, recurring archives, and measured outcomes with online
+  `SHRINK SPACE` reclaim.
 
 ### Changed
 

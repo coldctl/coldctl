@@ -22,6 +22,7 @@ pub struct OracleArchive {
     identity: String,
     plan: Option<ArchivePlan>,
     pub(crate) lock_wait_seconds: u32,
+    pub(crate) selection: Option<crate::selection::Selection>,
 }
 
 /// One bound parameter of a scan predicate.
@@ -56,6 +57,7 @@ impl OracleArchive {
             conn,
             plan: None,
             lock_wait_seconds: 5,
+            selection: None,
         })
     }
     pub fn identity(&self) -> &str {
@@ -130,7 +132,7 @@ impl OracleArchive {
         let warnings = vec![
             "Oracle: freeze eligible rows and membership through export/resume under READ COMMITTED; no reusable snapshot is claimed. DATE and TIMESTAMP retention values are compared as UTC; DATE cutoffs round down to the second. Data-only restore preserves the primary key and column types, not secondary indexes, defaults, constraints, triggers, identity properties or storage clauses.".into(),
             format!("Visible foreign keys: {incoming} incoming, {outgoing} outgoing. Discovery may omit relationships owned by schemas this login cannot see; see source discover for ordered column mappings and delete rules."),
-            "Verified deletion (archive delete) requires DELETE on the table plus SELECT on DBA_TRIGGERS and DBA_CONSTRAINTS (for example SELECT_CATALOG_ROLE), and refuses tables with triggers or any incoming foreign key.".into(),
+            "Verified deletion (archive delete) requires DELETE on the table plus SELECT on DBA_TRIGGERS and DBA_CONSTRAINTS (for example SELECT_CATALOG_ROLE), and refuses tables with triggers. A table with incoming foreign keys is deleted only as the parent of a coordinated group (archive group), after its children, only when every incoming key is ON DELETE NO ACTION and no child row still references it.".into(),
         ];
         let plan = ArchivePlan {
             parent_selection: vec![],
@@ -197,14 +199,16 @@ impl OracleArchive {
         Ok(())
     }
     fn predicate(&self, plan: &ArchivePlan) -> Result<(String, Vec<Param>), Error> {
-        if !plan.parent_selection.is_empty()
-            || plan
-                .warnings
-                .iter()
-                .any(|w| w.starts_with("Automatic child selection:"))
+        if !plan.parent_selection.is_empty() {
+            return Ok((self.selection_predicate(plan)?, vec![]));
+        }
+        if plan
+            .warnings
+            .iter()
+            .any(|w| w.starts_with("Automatic child selection:"))
         {
             return Err(Error::Archive(
-                "Oracle table groups are not yet available; archive each table on its own",
+                "automatic child selection metadata missing; use a compatible agent",
             ));
         }
         let (sql, params) = retention(plan, 1)?;

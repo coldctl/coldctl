@@ -26,6 +26,7 @@ pub const CONNECTION_FAILED: &str = "Oracle connection failed";
 pub const TLS_FAILED: &str = "Oracle TLS handshake or certificate validation failed";
 pub const CLIENT_FAILED: &str = "Oracle connection failed: the bundled Oracle Instant Client could not be loaded; on Linux install the libaio package";
 pub const LOCK_TIMEOUT: &str = "Oracle lock timeout";
+pub const CHILD_FOUND: &str = "Oracle parent deletion blocked for every incoming FK with remaining children; archive, verify and explicitly delete children first";
 
 /// Run blocking ODPI-C work without stalling the async protocol loop.
 pub fn blocking<T>(f: impl FnOnce() -> T) -> T {
@@ -40,6 +41,8 @@ pub fn err(e: oracle::Error) -> Error {
             }
             1031 | 1749 | 1720 | 942 | 980 | 4043 => Error::Archive("Oracle permission denied"),
             54 | 30006 | 4021 => Error::Archive(LOCK_TIMEOUT),
+            // A NO ACTION foreign key found a child of a parent being deleted.
+            2292 => Error::Archive(CHILD_FOUND),
             1013 | 3136 | 3156 => Error::Archive("Oracle call timeout"),
             12170 | 12535 | 12541 | 12514 | 12505 | 12528 | 12537 | 12543 | 12545 | 12547
             | 12560 | 12570 | 3113 | 3114 | 3135 | 1033 | 1034 | 1089 | 1090 | 1092 | 12516

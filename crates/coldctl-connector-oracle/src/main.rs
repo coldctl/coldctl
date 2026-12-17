@@ -2,7 +2,9 @@ mod archive;
 mod client;
 mod delete;
 mod oracle;
+mod outcomes;
 mod restore;
+mod selection;
 use coldctl_connector_protocol::{capability::*, model::ConnectorPin};
 use coldctl_connector_runtime::{self as runtime, Call, Reply, transport};
 use coldctl_core::{
@@ -13,14 +15,15 @@ use serde::Serialize;
 use std::collections::BTreeSet;
 
 const NO_DELETE: &str = "Oracle archives cannot be planned with delete; use archive delete";
-const NOT_YET: &str = "Oracle live-value deletion, table groups and outcomes are not yet available";
 
 fn value<T: Serialize>(value: T) -> Result<serde_json::Value, Error> {
     serde_json::to_value(value).map_err(|_| Error::Archive("connector serialization failed"))
 }
 fn classify(error: &Error) -> runtime::Error {
     if let Error::Archive(message) = error {
-        if message.contains("parent deletion blocked for every incoming FK") {
+        if message.contains("parent deletion blocked for every incoming FK")
+            || message.contains("requires every incoming foreign key")
+        {
             return runtime::Error::IncomingForeignKey;
         }
         if message.contains("Instant Client") {
@@ -106,19 +109,49 @@ impl Server {
             let _ = deletion.conn().set_call_timeout(timeout);
         }
     }
+    fn open_deletion(
+        &mut self,
+        spec: coldctl_core::source::connector::DeleteSpec,
+        live: bool,
+    ) -> Result<serde_json::Value, Error> {
+        if self.busy() {
+            return Err(Error::Archive("session already opened"));
+        }
+        self.deletion = Some(delete::DeleteSession::open(self.connection()?, spec, live)?);
+        value(())
+    }
     fn busy(&self) -> bool {
         self.scan.is_some() || self.restore.is_some() || self.deletion.is_some()
     }
     fn dispatch(&mut self, request: Request) -> Result<serde_json::Value, Error> {
         match request {
-            Request::MeasurePostgres(_)
-            | Request::ReclaimPostgres { .. }
-            | Request::ValidateLiveV1(_)
-            | Request::DeleteOpenLiveV1(_)
-            | Request::DeleteBatchLiveV1 { .. }
-            | Request::ParentSelectionBegin(_)
-            | Request::ParentSelectionRows { .. }
-            | Request::ParentSelectionFinish => Err(Error::Archive(NOT_YET)),
+            Request::MeasurePostgres(spec) => value(outcomes::measure(self.connection()?, spec)?),
+            Request::ReclaimPostgres { spec, options } => {
+                value(outcomes::reclaim(self.connection()?, spec, options)?)
+            }
+            Request::ValidateLiveV1(plan) => {
+                delete::validate_live(self.scan()?, &plan)?;
+                value(())
+            }
+            Request::DeleteOpenLiveV1(spec) => self.open_deletion(spec, true),
+            Request::DeleteBatchLiveV1 { rows } => value(
+                self.deletion
+                    .as_mut()
+                    .ok_or(Error::Archive("deletion not open"))?
+                    .batch_live(&rows)?,
+            ),
+            Request::ParentSelectionBegin(plan) => {
+                self.scan()?.selection_begin(&plan)?;
+                value(())
+            }
+            Request::ParentSelectionRows { index, rows } => {
+                self.scan()?.selection_rows(index, rows)?;
+                value(())
+            }
+            Request::ParentSelectionFinish => {
+                self.scan()?.selection_finish()?;
+                value(())
+            }
             Request::Configure(connection) => {
                 if self.connection.is_some()
                     || connection.port == 0
@@ -245,13 +278,7 @@ impl Server {
                 self.restore()?.finish(completed)?;
                 value(())
             }
-            Request::DeleteOpen(spec) => {
-                if self.busy() {
-                    return Err(Error::Archive("session already opened"));
-                }
-                self.deletion = Some(delete::DeleteSession::open(self.connection()?, spec)?);
-                value(())
-            }
+            Request::DeleteOpen(spec) => self.open_deletion(spec, false),
             Request::DeleteBatch { rows } => value(
                 self.deletion
                     .as_mut()
@@ -304,7 +331,13 @@ async fn serve() -> runtime::Result<()> {
         )?,
     };
     let features = BTreeSet::from(["oracle-text-v1".into()]);
-    let optional = ["verified-delete-v1"];
+    let optional = [
+        "verified-delete-v1",
+        "oracle-parent-selection-v1",
+        "oracle-empty-children-delete-v1",
+        "oracle-live-values-v1",
+        "oracle-outcomes-v1",
+    ];
     let hello = Hello {
         protocol: CURRENT,
         connector: pin,
@@ -391,3 +424,7 @@ async fn serve() -> runtime::Result<()> {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+use tests as tests_support;
+#[cfg(test)]
+mod parity_tests;
