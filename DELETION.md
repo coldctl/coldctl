@@ -97,7 +97,22 @@ GRANT SELECT, DELETE ON sales.orders TO coldctl_deleter;
 GRANT SELECT_CATALOG_ROLE TO coldctl_deleter;
 ```
 
-Table groups and live values are not available for Oracle yet.
+**Table groups.** `archive group-run --select-children` and `group-delete` work as for
+the other engines. Child selection stores archived parent keys in session-private
+temporary tables, which Oracle allows only with the `CREATE TABLE` privilege (no
+quota is needed; nothing permanent is created). A parent with incoming foreign
+keys is deleted after its children, and only when every incoming key is
+`ON DELETE NO ACTION`: an Oracle row lock does not stop a new child insert, but a
+`NO ACTION` key makes the parent `DELETE` wait for, and then fail on, any child
+that references it, so no unarchived child is removed or changed. `CASCADE` and
+`SET NULL` keys are refused. Each batch also checks under its locks that no child
+row references the parents it is about to delete.
+
+**Live values.** `--source-stability live-values` archives a single table that may keep
+changing. Each deletion batch re-evaluates the retention filter on the locked rows
+and defers rows that changed, grew past the size limit or are no longer eligible;
+they stay in the table for a later run. It needs `DELETE` on the table (or
+ownership) and refuses triggers and incoming foreign keys.
 
 ## Coordinated MySQL and PostgreSQL policies
 

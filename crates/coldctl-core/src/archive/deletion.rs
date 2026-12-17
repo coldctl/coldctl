@@ -62,12 +62,12 @@ async fn run_verified(
         .map_or("postgres", |p| p.id.as_str());
     let live = job.plan.live_values();
     if live
-        && (!matches!(engine, "postgres" | "sqlserver")
+        && (!matches!(engine, "postgres" | "sqlserver" | "oracle")
             || require_empty_children
             || !job.plan.parent_selection.is_empty())
     {
         return Err(Error::Archive(
-            "live deletion requires a single PostgreSQL or SQL Server table",
+            "live deletion requires a single PostgreSQL, SQL Server or Oracle table",
         ));
     }
     if !matches!(
@@ -124,6 +124,7 @@ async fn run_verified(
     if live
         && !client.hello.features.contains("postgres-live-values-v1")
         && !client.hello.features.contains("sqlserver-live-values-v1")
+        && !client.hello.features.contains("oracle-live-values-v1")
     {
         return Err(Error::Archive(
             "connector does not support live value-equivalent deletion",
@@ -147,6 +148,10 @@ async fn run_verified(
             .hello
             .features
             .contains("sqlserver-empty-children-delete-v1")
+        && !client
+            .hello
+            .features
+            .contains("oracle-empty-children-delete-v1")
     {
         return Err(Error::Archive(
             "connector does not support coordinated child guards",

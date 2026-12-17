@@ -84,9 +84,12 @@ pub async fn preflight_live(paths: &StatePaths, name: &str) -> Result<(), Error>
     crate::state::deletion::require_live_schema(paths)?;
     let policy = store::policy_show(paths, name)?;
     let source = sources::show(paths, &policy.source)?;
-    if !matches!(source.connection.engine(), "postgres" | "sqlserver") {
+    if !matches!(
+        source.connection.engine(),
+        "postgres" | "sqlserver" | "oracle"
+    ) {
         return Err(Error::Archive(
-            "live values require PostgreSQL or SQL Server",
+            "live values require PostgreSQL, SQL Server or Oracle",
         ));
     }
     let destination = destinations::show(paths, &policy.destination)?;

@@ -66,10 +66,10 @@ pub(crate) async fn discover_order(
     let source = sources::show(paths, &first.source)?;
     if !matches!(
         source.connection.engine(),
-        "mysql" | "postgres" | "sqlserver"
+        "mysql" | "postgres" | "sqlserver" | "oracle"
     ) {
         return Err(Error::Archive(
-            "coordinated groups require PostgreSQL, MySQL or SQL Server",
+            "coordinated groups require PostgreSQL, MySQL, SQL Server or Oracle",
         ));
     }
     let discovered = ConnectorSource::in_state(source.connection, paths)

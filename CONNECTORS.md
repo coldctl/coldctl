@@ -186,11 +186,12 @@ coldctl source add oracle --name sales \
 coldctl source test sales
 ```
 
-- **This release:** test, discovery with foreign keys, analysis, archive with
-  resume and verification, read-back-verified restore into a separate database,
-  and verified deletion of single tables ([DELETION.md](DELETION.md#oracle)).
-  Table groups, recurring archives, live values and outcomes are not available
-  for Oracle yet and are refused before any change.
+- **Features:** test, discovery with foreign keys, analysis, archive with resume
+  and verification, read-back-verified restore into a separate database, verified
+  deletion, parent-child table groups, live values, recurring archives
+  (`quiescent-copy` or `live-values`, to S3, Azure Blob or Google Cloud Storage),
+  and measured outcomes with reclaim. See [DELETION.md](DELETION.md#oracle) for
+  the locking and foreign-key rules.
 - **Connection:** the URL path is the service name (for example `ORCLPDB1` or
   `FREEPDB1`). `--url-env` takes a full URL including the password.
 - **TLS:** required by default (`sslmode=require`) over TCPS, with the server
@@ -227,6 +228,17 @@ coldctl source test sales
   adopts a target left unmarked by an interruption only when it is empty, newer
   than the journal and has exactly the archived columns. Every batch is read back
   and compared before it commits.
+- **Outcomes and reclaim:** deletion records table (with LOB) and index segment
+  sizes before and after (`archive outcomes`), which needs `SELECT` on
+  `DBA_SEGMENTS`, `DBA_LOBS` and `DBA_INDEXES` (for example `SELECT_CATALOG_ROLE`).
+  `archive reclaim` runs `ALTER TABLE ... SHRINK SPACE COMPACT CASCADE`, online
+  while inserts and updates continue, then `SHRINK SPACE CASCADE`, which briefly
+  locks the table to lower its high-water mark. It needs `ALTER` on the table,
+  row movement enabled (coldctl never enables it: rowids change) and an ASSM
+  tablespace; it returns space to the tablespace, never shrinking data files.
+  If the window ends during compaction the result is
+  `window_expired_inspect_required`: compacted rows are kept; check `V$SESSION`
+  for a running `ALTER TABLE` before retrying.
 - **Archives:** Oracle archives use manifest format 6. Standalone recovery and
   import accept it.
 - **Analyze:** sizes come from `DBA_SEGMENTS` when the login can read it, otherwise

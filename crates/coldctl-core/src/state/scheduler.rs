@@ -109,11 +109,11 @@ pub fn enqueue(
             super::sources::show(paths, &policy.source)?
                 .connection
                 .engine(),
-            "postgres" | "sqlserver"
+            "postgres" | "sqlserver" | "oracle"
         )
     {
         return Err(Error::Archive(
-            "live values require PostgreSQL or SQL Server",
+            "live values require PostgreSQL, SQL Server or Oracle",
         ));
     }
     let _guard = crate::archive::checkpoint::policy_lock(paths, &policy.id)?;

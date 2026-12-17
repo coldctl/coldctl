@@ -164,6 +164,7 @@ pub(crate) async fn capture(
 ) -> Result<(), Error> {
     if !client.hello.features.contains("postgres-outcomes-v1")
         && !client.hello.features.contains("sqlserver-outcomes-v1")
+        && !client.hello.features.contains("oracle-outcomes-v1")
     {
         return Ok(());
     }
@@ -205,11 +206,12 @@ pub async fn reclaim(
     let feature = match source.connection.engine() {
         "postgres" => "postgres-outcomes-v1",
         "sqlserver" => "sqlserver-outcomes-v1",
+        "oracle" => "oracle-outcomes-v1",
         _ => "",
     };
     if source.id != journal.source_id || feature.is_empty() {
         return Err(Error::Archive(
-            "original PostgreSQL or SQL Server source required",
+            "original PostgreSQL, SQL Server or Oracle source required",
         ));
     }
     crate::protection::admit(paths, &job.plan.policy.source)?;
