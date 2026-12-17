@@ -154,7 +154,8 @@ How it compares with what teams usually do:
 
 - **Databases:** PostgreSQL; MySQL 8.4 (InnoDB); MongoDB 8.0 replica sets (raw
   BSON archives); SQL Server 2019/2022 and Azure SQL, with SQL,
-  Microsoft Entra ID or Windows sign-in. Each engine is a separate signed connector. See
+  Microsoft Entra ID or Windows sign-in; Oracle Database 19c, 21c and 23ai
+  (archive and restore). Each engine is a separate signed connector. See
   [CONNECTORS.md](CONNECTORS.md).
 - **Destinations:** local directory, Amazon S3 and S3-compatible storage, Azure
   Blob Storage, Google Cloud Storage. See [SINKS.md](SINKS.md).
@@ -171,14 +172,15 @@ Limits worth knowing:
 - Deletion is opt-in and off by default.
 - There is no prebuilt macOS or ARM binary. Use the Docker quickstart to evaluate
   on those machines.
-- Oracle, a built-in SQL/BI endpoint for archives, and retention or legal-hold
-  rules are not supported. Archive Gateway serves SQL Server archives only from
+- Oracle sources support archive, verification and restore; verified deletion
+  for Oracle is not available yet. A built-in SQL/BI endpoint for archives and
+  retention or legal-hold rules are not supported. Archive Gateway serves SQL Server archives only from
   a release with manifest format 5 support.
 
 ## Learn more
 
 - [Quickstart](examples/quickstart/README.md): the one-command demo
-- [Connectors and integrations](CONNECTORS.md): PostgreSQL TLS/CA setup, MySQL, MongoDB, SQL Server
+- [Connectors and integrations](CONNECTORS.md): PostgreSQL TLS/CA setup, MySQL, MongoDB, SQL Server, Oracle
 - [Verified source deletion](DELETION.md): locking, foreign keys, table groups
 - [Destinations](SINKS.md): S3, Azure Blob, GCS and local storage
 - [Scheduler](SCHEDULER.md): recurring archive and deletion

@@ -6,10 +6,12 @@ signed and published. Users installing coldctl should start with the
 
 ## What ships
 
-The base agent (`coldctl`) and the PostgreSQL, MySQL, MongoDB and SQL Server
-connectors (`coldctl-connector-postgres`, `coldctl-connector-mysql`,
-`coldctl-connector-mongodb`, `coldctl-connector-sqlserver`) ship as separate
-packages.
+The base agent (`coldctl`) and the PostgreSQL, MySQL, MongoDB, SQL Server and
+Oracle connectors (`coldctl-connector-postgres`, `coldctl-connector-mysql`,
+`coldctl-connector-mongodb`, `coldctl-connector-sqlserver`,
+`coldctl-connector-oracle`) ship as separate packages. The Oracle package also
+carries Oracle Instant Client Basic Light, fetched at a pinned version and
+checksum by `scripts/oracle_client.py`, unmodified and with Oracle's license.
 
 Supported package targets:
 
