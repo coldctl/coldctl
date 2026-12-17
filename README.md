@@ -174,7 +174,9 @@ Limits worth knowing:
   on those machines.
 - Oracle sources support archive, verification and restore; verified deletion
   for Oracle is not available yet. A built-in SQL/BI endpoint for archives and
-  retention or legal-hold rules are not supported. Archive Gateway serves SQL Server archives only from
+  retention or legal-hold rules are not supported. Archive Gateway serves SQL
+  Server and Oracle archives only from releases with manifest format 5 and 6
+  support. Archive Gateway serves SQL Server archives only from
   a release with manifest format 5 support.
 
 ## Learn more
