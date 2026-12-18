@@ -68,7 +68,7 @@ fn sessions_are_required_and_parity_errors_keep_their_kinds() {
             runtime::Error::IncomingForeignKey
         );
     }
-    for message in [delete::CATALOG, selection::PRIVILEGE] {
+    for message in [delete::CATALOG, selection::PRIVILEGE, oracle::QUOTA] {
         assert_eq!(
             classify(&Error::Archive(message)),
             runtime::Error::Permission,
@@ -209,10 +209,8 @@ async fn archive_resume_restore() {
     );
     run(
         &target_admin,
-        &format!(
-            "CREATE USER {} IDENTIFIED BY \"{password}\" QUOTA UNLIMITED ON USERS",
-            q(&writer)
-        ),
+        // No tablespace quota yet: the first restore must fail and then recover.
+        &format!("CREATE USER {} IDENTIFIED BY \"{password}\"", q(&writer)),
     );
     run(
         &target_admin,
@@ -342,6 +340,21 @@ async fn archive_resume_restore() {
             &format!("SELECT COUNT(*) FROM {source_table}")
         ),
         6
+    );
+    // Without quota the journal is created and marked but its first row cannot be
+    // written. The failure is a permission error, and once quota is granted the same
+    // restore recovers instead of refusing forever.
+    let error = postgres_restore::run(&paths, &done.id, restore(&writer, "RESTORED", Some(1)))
+        .await
+        .err()
+        .unwrap();
+    assert!(
+        error.to_string().to_lowercase().contains("permission"),
+        "{error}"
+    );
+    run(
+        &target_admin,
+        &format!("ALTER USER {} QUOTA UNLIMITED ON USERS", q(&writer)),
     );
     // Restore: stop after one batch, inject a failure, then resume; every batch is
     // read back before commit.

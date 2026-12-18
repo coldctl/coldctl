@@ -26,6 +26,7 @@ pub const CONNECTION_FAILED: &str = "Oracle connection failed";
 pub const TLS_FAILED: &str = "Oracle TLS handshake or certificate validation failed";
 pub const CLIENT_FAILED: &str = "Oracle connection failed: the bundled Oracle Instant Client could not be loaded; on Linux install the libaio package";
 pub const LOCK_TIMEOUT: &str = "Oracle lock timeout";
+pub const QUOTA: &str = "Oracle permission denied: the login has no quota, or too little, on the tablespace for the table";
 pub const CHILD_FOUND: &str = "Oracle parent deletion blocked for every incoming FK with remaining children; archive, verify and explicitly delete children first";
 
 /// Run blocking ODPI-C work without stalling the async protocol loop.
@@ -40,6 +41,7 @@ pub fn err(e: oracle::Error) -> Error {
                 Error::Archive("Oracle authentication failed")
             }
             1031 | 1749 | 1720 | 942 | 980 | 4043 => Error::Archive("Oracle permission denied"),
+            1950 | 1536 => Error::Archive(QUOTA),
             54 | 30006 | 4021 => Error::Archive(LOCK_TIMEOUT),
             // A NO ACTION foreign key found a child of a parent being deleted.
             2292 => Error::Archive(CHILD_FOUND),

@@ -120,6 +120,30 @@ impl RestoreSession {
             conn.execute(&format!("CREATE TABLE {target}({})", cols.join(",")), &[])?;
             comment(conn, &target, &owned)
         };
+        // A session that failed right after creating the journal (for example without
+        // tablespace quota) leaves it marked but empty. Nothing can have been restored
+        // without its row, so it is written now, provided any target is still empty.
+        if mine(&journal_found) && !spec.validate_only {
+            let inserted = conn.execute(
+                &format!(
+                    "INSERT INTO {journal} (id,batches,row_count,completed,target_id,state) \
+                     SELECT 1,0,0,0,NULL,'creating' FROM dual WHERE NOT EXISTS (SELECT 1 FROM {journal})"
+                ),
+                &[],
+            )?;
+            if inserted == 1 {
+                if target_found.is_some()
+                    && conn
+                        .first(&format!("SELECT COUNT(*) FROM {target}"), &[])?
+                        .and_then(|r| integer(&r, 0).ok().flatten())
+                        != Some(0)
+                {
+                    conn.rollback()?;
+                    return Err(not_owned());
+                }
+                conn.commit()?;
+            }
+        }
         match (&journal_found, &target_found) {
             (None, None) if !spec.validate_only => {
                 conn.execute(
