@@ -5,6 +5,25 @@ section into the GitHub release notes.
 
 ## Unreleased
 
+### New
+
+- **Archive retention and legal hold** (S3 and local destinations).
+  - `coldctl policy create --keep-archive-days N` keeps each archive until its
+    cutoff plus N days.
+  - `coldctl retention status` shows every job's date and state.
+  - `coldctl retention hold create|release|list` manages legal holds that
+    block disposal. Holds are kept as history and never deleted.
+  - `coldctl retention dispose --confirm` removes expired, verified, unheld
+    archives by their exact recorded versions. It then writes a disposal
+    record to `disposals/<job>.json`, signed when manifest signing is
+    configured.
+  - `coldctl destination add s3 --object-lock compliance|governance` writes
+    every archive object under S3 Object Lock until its retain-until date, and
+    mirrors legal holds onto the objects.
+  - Without these options nothing changes: archives are kept forever and never
+    deleted. See [RETENTION.md](RETENTION.md).
+- The state schema moves to version 23. Run `coldctl init` after upgrading.
+
 ### Fixed
 
 - **Oracle restore no longer gets stuck after a failed first attempt.** If the

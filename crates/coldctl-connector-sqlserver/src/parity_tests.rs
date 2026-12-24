@@ -18,6 +18,7 @@ fn policy(table: &str) -> PolicyConfig {
         batch_size: 2,
         equals_column: None,
         equals_value: None,
+        keep_archive_days: None,
     }
 }
 

@@ -36,6 +36,7 @@ fn s3_configuration_is_offline_and_persists_only_credential_names() {
             secret_key_env: "MISSING_SECRET_KEY".into(),
             session_token_env: None,
             allow_http: false,
+            lock: None,
         },
     )
     .unwrap();
@@ -152,7 +153,7 @@ fn migration_from_v2_preserves_sources_and_installation() {
     )
     .unwrap();
     let conn = rusqlite::Connection::open(paths.database()).unwrap();
-    conn.execute_batch("DROP TRIGGER IF EXISTS monitor_jobs_insert; DROP TRIGGER IF EXISTS monitor_jobs_update; DROP TRIGGER IF EXISTS monitor_archive_queue_insert; DROP TRIGGER IF EXISTS monitor_archive_queue_update; DROP TRIGGER IF EXISTS monitor_recurring_archives_insert; DROP TRIGGER IF EXISTS monitor_recurring_archives_update; DROP TABLE IF EXISTS operational_events; DROP TABLE recurring_group_members; DROP TABLE recurring_group_reservations; DROP TABLE recurring_groups; DROP TABLE archive_objects; DROP TABLE archive_checkpoints; DROP TABLE jobs; DROP TABLE policies; DROP TABLE destinations; DROP TABLE recurring_archives; DROP TABLE archive_queue; DROP TABLE archive_deletion_batches; DROP TABLE archive_deletions; DELETE FROM schema_migrations WHERE version >= 3;")
+    conn.execute_batch("DROP TABLE IF EXISTS retention_events; DROP TABLE IF EXISTS archive_disposals; DROP TABLE IF EXISTS retention_holds; DROP TRIGGER IF EXISTS monitor_jobs_insert; DROP TRIGGER IF EXISTS monitor_jobs_update; DROP TRIGGER IF EXISTS monitor_archive_queue_insert; DROP TRIGGER IF EXISTS monitor_archive_queue_update; DROP TRIGGER IF EXISTS monitor_recurring_archives_insert; DROP TRIGGER IF EXISTS monitor_recurring_archives_update; DROP TABLE IF EXISTS operational_events; DROP TABLE recurring_group_members; DROP TABLE recurring_group_reservations; DROP TABLE recurring_groups; DROP TABLE archive_objects; DROP TABLE archive_checkpoints; DROP TABLE jobs; DROP TABLE policies; DROP TABLE destinations; DROP TABLE recurring_archives; DROP TABLE archive_queue; DROP TABLE archive_deletion_batches; DROP TABLE archive_deletions; DELETE FROM schema_migrations WHERE version >= 3;")
         .unwrap();
     let error = destinations::list(&paths).unwrap_err();
     assert!(error.to_string().contains("coldctl init"));
@@ -167,7 +168,7 @@ fn migration_from_v2_preserves_sources_and_installation() {
         conn.query_row("SELECT count(*) FROM schema_migrations", [], |row| row
             .get::<_, i64>(0))
             .unwrap(),
-        22
+        23
     );
 }
 

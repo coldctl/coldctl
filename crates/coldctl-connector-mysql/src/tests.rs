@@ -66,6 +66,7 @@ async fn mysql_verified_deletion_rollback_replay_and_resume() {
             batch_size: 2,
             equals_column: None,
             equals_value: None,
+            keep_archive_days: None,
         },
     )
     .unwrap();
@@ -367,6 +368,7 @@ async fn mysql_deletion_allows_unrelated_writes_and_guards_schema() {
             batch_size: 20,
             equals_column: None,
             equals_value: None,
+            keep_archive_days: None,
         },
     )
     .unwrap();
@@ -685,6 +687,7 @@ async fn mysql_tls_unsigned_archive_resume_restore_and_least_privilege() {
             batch_size: 2,
             equals_column: None,
             equals_value: None,
+            keep_archive_days: None,
         },
     )
     .unwrap();
@@ -890,6 +893,7 @@ async fn mysql_rejects_unqualified_schema_and_oversized_values() {
             batch_size: 2,
             equals_column: None,
             equals_value: None,
+            keep_archive_days: None,
         },
     };
     // Adjacent keys across both 2^63 and 2^64 boundaries must not compare as FLOAT.

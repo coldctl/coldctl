@@ -421,6 +421,7 @@ fn mysql_migration_preserves_existing_source_policy_and_foreign_keys() {
         batch_size: 2,
         equals_column: None,
         equals_value: None,
+        keep_archive_days: None,
     };
     let conn = Connection::open(paths.database()).unwrap();
     conn.execute(

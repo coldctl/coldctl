@@ -21,6 +21,26 @@ pub struct S3Config {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub role_auth: bool,
     pub allow_http: bool,
+    /// Write every archive object under S3 Object Lock until its job's
+    /// retain-until date. The bucket must have Object Lock enabled.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lock: Option<LockMode>,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LockMode {
+    /// Nobody can shorten or remove retention, including the account root user.
+    Compliance,
+    /// Users with s3:BypassGovernanceRetention can override it. Coldctl never does.
+    Governance,
+}
+impl LockMode {
+    pub fn header(self) -> &'static str {
+        match self {
+            Self::Compliance => "COMPLIANCE",
+            Self::Governance => "GOVERNANCE",
+        }
+    }
 }
 fn bad() -> Error {
     Error::DestinationConfiguration("invalid S3 configuration")
@@ -147,6 +167,125 @@ impl S3Config {
 
 pub type S3Destination = super::object::ObjectDestination;
 
+/// Outcome of a raw signed S3 request: status, version header and body.
+pub(super) struct Reply {
+    pub status: u16,
+    pub version: Option<String>,
+    pub body: Vec<u8>,
+}
+
+impl S3Config {
+    /// Send one S3 request that object_store has no call for (version delete,
+    /// legal hold, Object Lock headers on PUT) through a short-lived presigned
+    /// URL. Every header sent is bound into the signature.
+    pub(super) async fn signed(
+        &self,
+        method: object_store::signer::Method,
+        location: &ObjectPath,
+        query: &[(&str, &str)],
+        mut headers: object_store::signer::HeaderMap,
+        body: Option<Vec<u8>>,
+    ) -> Result<Reply, Error> {
+        use object_store::signer::{HeaderValue, SignedUrlOptions, Signer};
+        if let Some(body) = &body {
+            use base64::Engine;
+            use md5::Digest;
+            let digest = base64::engine::general_purpose::STANDARD.encode(md5::Md5::digest(body));
+            headers.insert(
+                "content-md5",
+                HeaderValue::from_str(&digest).map_err(network)?,
+            );
+        }
+        let mut options = SignedUrlOptions::new().with_query(
+            query
+                .iter()
+                .map(|(k, v)| ((*k).to_owned(), (*v).to_owned())),
+        );
+        for (name, value) in &headers {
+            options = options.with_signed_header(name.clone(), value.clone());
+        }
+        let url = self
+            .build()?
+            .signed_url_opts(method.clone(), location, Duration::from_secs(300), &options)
+            .await
+            .map_err(network)?;
+        let client = reqwest::Client::builder()
+            .timeout(Duration::from_secs(120))
+            .connect_timeout(Duration::from_secs(10))
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .map_err(network)?;
+        let mut request = client.request(method, url).headers(headers);
+        if let Some(body) = body {
+            request = request.body(body);
+        }
+        let response = request.send().await.map_err(network)?;
+        let status = response.status().as_u16();
+        let version = response
+            .headers()
+            .get("x-amz-version-id")
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_owned);
+        let mut body = Vec::new();
+        let mut stream = response.bytes_stream();
+        use futures_util::StreamExt;
+        while let Some(chunk) = stream.next().await {
+            let chunk = chunk.map_err(network)?;
+            if body.len() + chunk.len() > 64 * 1024 {
+                break;
+            }
+            body.extend_from_slice(&chunk);
+        }
+        Ok(Reply {
+            status,
+            version,
+            body,
+        })
+    }
+
+    /// Whether the bucket reports Object Lock enabled.
+    pub(super) async fn object_lock_enabled(&self) -> Result<bool, Error> {
+        let reply = self
+            .signed(
+                object_store::signer::Method::GET,
+                &ObjectPath::from(""),
+                &[("object-lock", "")],
+                Default::default(),
+                None,
+            )
+            .await?;
+        match reply.status {
+            200 => Ok(String::from_utf8_lossy(&reply.body)
+                .contains("<ObjectLockEnabled>Enabled</ObjectLockEnabled>")),
+            404 => Ok(false),
+            403 => Err(Error::ObjectStorage {
+                reason: "permission denied reading the bucket Object Lock configuration (s3:GetBucketObjectLockConfiguration)",
+                retryable: false,
+            }),
+            _ => Err(status_error(reply.status)),
+        }
+    }
+}
+
+/// Map a raw S3 status to the same redacted errors object_store calls produce.
+pub(super) fn status_error(status: u16) -> Error {
+    let (reason, retryable) = match status {
+        403 => ("permission denied or refused by Object Lock", false),
+        404 => ("object missing", false),
+        409 | 412 => (
+            "create-only precondition failed; existing object preserved",
+            false,
+        ),
+        400 => ("request rejected; remote details redacted", false),
+        500..=599 => (
+            "request failed after bounded retries; remote details redacted",
+            true,
+        ),
+        _ => ("request rejected; remote details redacted", false),
+    };
+    Error::ObjectStorage { reason, retryable }
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::object::runtime;
@@ -164,6 +303,7 @@ mod tests {
             secret_key_env: "AWS_SECRET_ACCESS_KEY".into(),
             session_token_env: None,
             allow_http: true,
+            lock: None,
         }
     }
     #[test]
@@ -290,5 +430,78 @@ mod tests {
         forged.version = Some("not-a-real-version".into());
         assert!(sink.confirm_version(&forged).is_err());
         assert!(sink.verify(&forged).is_err());
+    }
+
+    #[test]
+    #[ignore = "requires COLDCTL_TEST_S3_ENDPOINT, fixture AWS credentials and Object Lock bucket coldctl-locked"]
+    fn s3_emulator_object_lock_blocks_disposal_until_retention_and_hold_end() {
+        use super::super::object::ObjectDestination;
+        use crate::retention::time::{format_instant, now};
+        let staging = tempfile::tempdir().unwrap();
+        let mut config = config();
+        config.endpoint = Some(std::env::var("COLDCTL_TEST_S3_ENDPOINT").unwrap());
+        config.lock = Some(LockMode::Compliance);
+        // A bucket without Object Lock is refused before anything is archived.
+        let unlocked = ObjectDestination::new(config.clone(), staging.path().into()).unwrap();
+        assert!(
+            unlocked
+                .test_access()
+                .unwrap_err()
+                .to_string()
+                .contains("Object Lock")
+        );
+        config.bucket = "coldctl-locked".into();
+        let plain = ObjectDestination::new(config.clone(), staging.path().into()).unwrap();
+        plain.test_access().unwrap();
+        let mut source = tempfile::NamedTempFile::new().unwrap();
+        std::io::Write::write_all(&mut source, b"locked archive batch").unwrap();
+        assert!(
+            plain
+                .put_file("job/batch-00000001.parquet", source.path())
+                .is_err(),
+            "a locked destination never writes unlocked archive objects"
+        );
+
+        let far = ObjectDestination::new(config.clone(), staging.path().into())
+            .unwrap()
+            .with_write_lock(format_instant(now() + 86_400), false)
+            .unwrap();
+        let kept = far
+            .put_file("job/batch-00000001.parquet", source.path())
+            .unwrap();
+        assert!(kept.version.is_some());
+        assert!(
+            far.put_file("job/batch-00000001.parquet", source.path())
+                .is_err(),
+            "create-only"
+        );
+        assert!(
+            far.dispose(&kept).is_err(),
+            "retention refuses the version delete"
+        );
+        assert!(!far.is_gone(&kept).unwrap());
+
+        let soon = ObjectDestination::new(config.clone(), staging.path().into())
+            .unwrap()
+            .with_write_lock(format_instant(now() + 3), false)
+            .unwrap();
+        let held = soon
+            .put_file("job/batch-00000002.parquet", source.path())
+            .unwrap();
+        let free = soon
+            .put_file("job/batch-00000003.parquet", source.path())
+            .unwrap();
+        assert!(soon.set_legal_hold(&held, true).unwrap());
+        std::thread::sleep(std::time::Duration::from_secs(5));
+        assert!(
+            soon.dispose(&held).is_err(),
+            "the legal hold outlasts retention"
+        );
+        soon.dispose(&free).unwrap();
+        assert!(soon.is_gone(&free).unwrap());
+        soon.dispose(&free).unwrap(); // Repeating a finished disposal is harmless.
+        assert!(soon.set_legal_hold(&held, false).unwrap());
+        soon.dispose(&held).unwrap();
+        assert!(soon.is_gone(&held).unwrap());
     }
 }

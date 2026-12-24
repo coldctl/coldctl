@@ -60,6 +60,13 @@ impl DestinationConfig {
         }
     }
 
+    /// The Object Lock mode archive writes use, if any (S3 only).
+    pub fn object_lock(&self) -> Option<super::s3::LockMode> {
+        match self {
+            Self::S3(config) => config.lock,
+            _ => None,
+        }
+    }
     pub fn location(&self) -> String {
         match self {
             Self::Azure(config) => format!(
@@ -92,6 +99,37 @@ pub fn open(
             config.clone(),
             local_root.to_owned(),
         )?)),
+    }
+}
+/// The destination archive objects are written through. On an Object Lock
+/// destination every object is locked until the job's retain-until date, and
+/// carries a legal hold when one covers the job as writing starts. Holds placed
+/// later are applied by `coldctl retention hold create`.
+pub fn for_archive_write(
+    paths: &crate::paths::StatePaths,
+    job: &Job,
+) -> Result<Box<dyn ArchiveDestination>, Error> {
+    match job.plan.destination_config.as_ref() {
+        Some(config) if !job.imported && config.object_lock().is_some() => {
+            let until = crate::retention::retain_until(&job.plan)?.ok_or(
+                Error::DestinationConfiguration(
+                    "destination uses Object Lock; give the policy --keep-archive-days",
+                ),
+            )?;
+            // S3 rejects a retain-until in the past, and such rows are already due.
+            if until <= crate::retention::time::now() + 60 {
+                return Err(Error::DestinationConfiguration(
+                    "these rows are already past the policy's retention period; raise --keep-archive-days above --older-than-days to archive them under Object Lock",
+                ));
+            }
+            Ok(Box::new(
+                ObjectDestination::new(config.clone(), job.storage_root.clone())?.with_write_lock(
+                    crate::retention::time::format_instant(until),
+                    crate::retention::held(paths, job)?,
+                )?,
+            ))
+        }
+        _ => for_job(job),
     }
 }
 pub fn for_job(job: &Job) -> Result<Box<dyn ArchiveDestination>, Error> {

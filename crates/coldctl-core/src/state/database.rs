@@ -3,7 +3,7 @@ use crate::{error::Error, paths::StatePaths};
 use rusqlite::{Connection, OpenFlags, TransactionBehavior};
 use std::{path::PathBuf, time::Duration};
 
-pub(super) fn sql_error(source: rusqlite::Error) -> Error {
+pub(crate) fn sql_error(source: rusqlite::Error) -> Error {
     Error::Database {
         path: PathBuf::from("state.db"),
         source,

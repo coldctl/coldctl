@@ -44,6 +44,7 @@ pub(crate) fn verify_observed(
     id: &str,
     observer: Option<Observer>,
 ) -> Result<Verification, Error> {
+    crate::retention::require_not_disposed(paths, id)?;
     if store::job_show(paths, id)?.status != store::JobStatus::Completed {
         return Err(Error::Archive(
             "verification requires a completed job; resume interrupted jobs first",
@@ -123,6 +124,7 @@ fn verify_contents(paths: &StatePaths, id: &str) -> Result<Verification, Error> 
 /// back to full verification automatically. A recorded version that has vanished
 /// is an error, never a fallback.
 pub(crate) fn verify_for_deletion(paths: &StatePaths, id: &str) -> Result<&'static str, Error> {
+    crate::retention::require_not_disposed(paths, id)?;
     let job = store::job_show(paths, id)?;
     if job.status != store::JobStatus::Completed {
         return Err(Error::Archive(
@@ -167,6 +169,7 @@ pub(crate) fn verify_for_deletion(paths: &StatePaths, id: &str) -> Result<&'stat
 }
 
 pub(crate) fn verify_batches(paths: &StatePaths, job: &store::Job) -> Result<(), Error> {
+    crate::retention::require_not_disposed(paths, &job.id)?;
     let checkpoint = journal::load(paths, &job.id)?;
     let destination = crate::destination::for_job(job)?;
     let key_index = job

@@ -165,8 +165,11 @@ Configure bucket access for GetObject and PutObject on the selected prefix,
 ListBucket as needed to distinguish missing keys, and DeleteObject for only the
 `.coldctl-probe-*` keys used by `destination test`. On a versioned S3 bucket, also
 grant GetObjectVersion to the agent and the Gateway, because reads name the
-recorded version. Azure and GCS version reads use the ordinary read permission. Coldctl does not delete archive
-objects. Use customer-managed bucket encryption, retention, versioning and access
+recorded version. Azure and GCS version reads use the ordinary read permission. Coldctl deletes archive
+objects only through `coldctl retention dispose --confirm`, for policies with
+`--keep-archive-days` ([RETENTION.md](RETENTION.md)). With `--object-lock`, coldctl
+writes every archive object under S3 Object Lock retention; see RETENTION.md for
+the extra permissions. Use customer-managed bucket encryption, versioning and access
 controls appropriate for the deployment. These remain customer configuration;
 emulator tests cannot establish their correctness. Objects must remain immutable
 while verifying or deleting source data. Out-of-band replacement/removal causes

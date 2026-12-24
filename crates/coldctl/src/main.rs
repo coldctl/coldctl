@@ -68,6 +68,9 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
         Some(Commands::Jobs(args)) => {
             commands::jobs::run(args, &StatePaths::resolve(cli.data_dir.as_deref())?).await?
         }
+        Some(Commands::Retention(args)) => {
+            commands::retention::run(args, &StatePaths::resolve(cli.data_dir.as_deref())?)?
+        }
         Some(Commands::Agent(args)) => {
             commands::agent::run(args, &StatePaths::resolve(cli.data_dir.as_deref())?).await?;
         }

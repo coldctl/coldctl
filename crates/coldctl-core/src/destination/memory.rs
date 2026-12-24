@@ -79,6 +79,14 @@ impl VersionedMemory {
         }
         versions.insert(version, Bytes::from_static(bytes));
     }
+    /// Whether the key (or that exact version) is still stored.
+    pub fn exists_version(&self, key: &str, version: Option<&str>) -> bool {
+        let state = self.state.lock().unwrap();
+        state.objects.get(key).is_some_and(|v| match version {
+            Some(version) => version.parse().is_ok_and(|n: u64| v.contains_key(&n)),
+            None => !v.is_empty(),
+        })
+    }
     /// Permanently delete one version, or the whole key when unversioned.
     pub fn delete_version(&self, key: &str, version: Option<&str>) {
         let mut state = self.state.lock().unwrap();

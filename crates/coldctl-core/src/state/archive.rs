@@ -80,6 +80,22 @@ pub fn policy_create(
     let conn = open(paths, true)?;
     let source = super::sources::show(paths, source)?;
     let destination = super::destinations::show(paths, destination)?;
+    let kind = destination.config.as_ref().map(|c| c.kind());
+    if config.keep_archive_days.is_some() && !matches!(kind, None | Some("s3")) {
+        return Err(Error::Archive(
+            "keep-archive-days is supported on S3 and local destinations only for now",
+        ));
+    }
+    if config.keep_archive_days.is_none()
+        && destination
+            .config
+            .as_ref()
+            .is_some_and(|c| c.object_lock().is_some())
+    {
+        return Err(Error::Archive(
+            "this destination uses Object Lock; give the policy --keep-archive-days",
+        ));
+    }
     let json =
         serde_json::to_string(&config).map_err(|_| Error::Archive("cannot encode policy"))?;
     let changed = conn.execute("INSERT INTO policies VALUES (?1,?2,?3,?4,?5,strftime('%Y-%m-%dT%H:%M:%fZ','now')) ON CONFLICT(name) DO NOTHING", (uuid::Uuid::new_v4().to_string(),name,source.id,destination.id,json)).map_err(|e| at_path(sql_error(e),paths))?;

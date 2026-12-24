@@ -276,7 +276,7 @@ fn every_supported_schema_prefix_upgrades_without_changing_identity() {
             conn.query_row("SELECT max(version) FROM schema_migrations", [], |r| r
                 .get::<_, i64>(0))
                 .unwrap(),
-            22
+            23
         );
         assert_eq!(
             conn.query_row("PRAGMA integrity_check", [], |r| r.get::<_, String>(0))

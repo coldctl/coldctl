@@ -11,6 +11,7 @@ pub(super) fn version(conn: &Connection) -> Result<i64, Error> {
         .collect::<Result<Vec<_>, _>>()
         .map_err(sql_error)?;
     match versions.as_slice() {
+        v if v == (1..=23).collect::<Vec<_>>().as_slice() => Ok(23),
         v if v == (1..=22).collect::<Vec<_>>().as_slice() => Ok(22),
         v if v == (1..=21).collect::<Vec<_>>().as_slice() => Ok(21),
         v if v == (1..=20).collect::<Vec<_>>().as_slice() => Ok(20),
@@ -322,6 +323,15 @@ pub(super) fn apply(conn: &Connection) -> Result<(), Error> {
         }
         conn.execute(
             "INSERT INTO schema_migrations VALUES(22,strftime('%Y-%m-%dT%H:%M:%fZ','now'))",
+            [],
+        )
+        .map_err(sql_error)?;
+    }
+    if version(conn)? == 22 {
+        conn.execute_batch(include_str!("../../migrations/0023_retention.sql"))
+            .map_err(sql_error)?;
+        conn.execute(
+            "INSERT INTO schema_migrations VALUES(23,strftime('%Y-%m-%dT%H:%M:%fZ','now'))",
             [],
         )
         .map_err(sql_error)?;

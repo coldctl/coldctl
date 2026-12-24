@@ -48,6 +48,7 @@ fn identifier(value: &str) -> Result<(), Error> {
 }
 
 pub async fn run(paths: &StatePaths, id: &str, options: Options) -> Result<Report, Error> {
+    crate::retention::require_not_disposed(paths, id)?;
     if !options.validate_only && !options.confirm_separate_target {
         return Err(Error::Archive(
             "restore requires --confirm-separate-target and a dedicated target database with no external writers",

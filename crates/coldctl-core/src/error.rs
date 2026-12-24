@@ -59,6 +59,10 @@ pub enum Error {
     },
     #[error("Invalid local state: {0}. State has been preserved")]
     InvalidState(String),
+    /// Retention refused or could not finish an operation. The message names the
+    /// job, hold or date involved; it never carries remote or row content.
+    #[error("Retention: {0}")]
+    Retention(String),
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
@@ -243,6 +247,11 @@ impl Error {
                     )
                 }
             }
+            Self::Retention(_) => (
+                Configuration,
+                false,
+                "retention refused the operation; run `coldctl retention status`",
+            ),
             Self::Database { .. } | Self::InvalidState(_) => {
                 (State, false, "local state is unavailable or inconsistent")
             }
@@ -315,7 +324,12 @@ impl Error {
         Failure {
             category,
             retryable,
-            message: message.into(),
+            // Retention messages are coldctl's own text naming the job, hold or
+            // date (control characters removed), never remote or row content.
+            message: match self {
+                Self::Retention(detail) => detail.clone(),
+                _ => message.into(),
+            },
             next_step: next_step.into(),
         }
     }
