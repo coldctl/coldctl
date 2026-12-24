@@ -9,6 +9,7 @@ pub mod init;
 pub mod jobs;
 pub mod policy;
 pub mod protection;
+pub mod retention;
 pub mod scheduler;
 pub mod source;
 pub mod state;
@@ -35,6 +36,8 @@ pub enum Commands {
     Policy(policy::Args),
     Archive(archive::Args),
     Jobs(jobs::Args),
+    /// Archive retention: legal holds and disposal of expired archives.
+    Retention(retention::Args),
     #[command(subcommand)]
     Agent(agent::Command),
 }

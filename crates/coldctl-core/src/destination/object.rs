@@ -53,13 +53,42 @@ pub(super) fn key_valid(key: &str) -> bool {
 pub struct ObjectDestination {
     config: DestinationConfig,
     staging: PathBuf,
+    /// Object Lock applied to every archive write; see [`Self::with_write_lock`].
+    write_lock: Option<WriteLock>,
+}
+#[derive(Clone)]
+struct WriteLock {
+    retain_until: String,
+    legal_hold: bool,
 }
 impl ObjectDestination {
     pub fn new(config: impl Into<DestinationConfig>, staging: PathBuf) -> Result<Self, Error> {
         let config = config.into();
         config.validate()?;
         LocalDestination::new(staging.clone())?;
-        Ok(Self { config, staging })
+        Ok(Self {
+            config,
+            staging,
+            write_lock: None,
+        })
+    }
+    /// Write archive objects under S3 Object Lock until `retain_until`
+    /// (RFC 3339), with a legal hold when `legal_hold` is set.
+    pub(crate) fn with_write_lock(
+        mut self,
+        retain_until: String,
+        legal_hold: bool,
+    ) -> Result<Self, Error> {
+        if self.config.object_lock().is_none() {
+            return Err(Error::DestinationConfiguration(
+                "destination does not use Object Lock",
+            ));
+        }
+        self.write_lock = Some(WriteLock {
+            retain_until,
+            legal_hold,
+        });
+        Ok(self)
     }
     // Existing CLI/verifier contracts are synchronous. Isolate the SDK runtime so these
     // calls also work from the archive executor's Tokio runtime, without nested block_on.
@@ -107,8 +136,18 @@ impl ArchiveDestination for ObjectDestination {
         if payload.len() as u64 != bytes || format!("{:x}", Sha256::digest(&payload)) != sha256 {
             return Err(Error::Archive("staged object changed"));
         }
+        if self.config.object_lock().is_some() && self.write_lock.is_none() && !unlocked_key(key) {
+            // A locked destination never receives an unlocked archive object.
+            return Err(Error::DestinationConfiguration(
+                "destination uses Object Lock; archive writes need the job's retain-until date",
+            ));
+        }
+        let lock = self.write_lock.clone().filter(|_| !unlocked_key(key));
         let written = self.request(move |config| {
             runtime()?.block_on(async {
+                if let (Some(lock), DestinationConfig::S3(s3)) = (lock, &config) {
+                    return locked_put(s3, &config.key(key)?, payload, &lock).await;
+                }
                 // Create-only: never use head-then-unconditional-PUT or trust ETags as checksums.
                 let result = config
                     .build()?
@@ -175,7 +214,124 @@ impl ArchiveDestination for ObjectDestination {
             })
         })
     }
+    fn dispose(&self, object: &StoredObject) -> Result<(), Error> {
+        let object = object.clone();
+        self.request(move |config| {
+            runtime()?.block_on(async {
+                let location = config.key(&object.key)?;
+                match (&config, &object.version) {
+                    (DestinationConfig::S3(s3), Some(version)) => {
+                        let reply = s3
+                            .signed(
+                                object_store::signer::Method::DELETE,
+                                &location,
+                                &[("versionId", version)],
+                                Default::default(),
+                                None,
+                            )
+                            .await?;
+                        match reply.status {
+                            200 | 204 | 404 => Ok(()),
+                            status => Err(super::s3::status_error(status)),
+                        }
+                    }
+                    #[cfg(test)]
+                    (DestinationConfig::Memory(memory), version) => {
+                        let store = memory.build();
+                        if store.exists_version(location.as_ref(), version.as_deref()) {
+                            store.delete_version(location.as_ref(), version.as_deref());
+                        }
+                        Ok(())
+                    }
+                    (DestinationConfig::S3(_), None) => {
+                        match config.build()?.delete(&location).await {
+                            Ok(()) | Err(object_store::Error::NotFound { .. }) => Ok(()),
+                            Err(error) => Err(remote(error)),
+                        }
+                    }
+                    _ => Err(Error::DestinationConfiguration(
+                        "disposal is supported on S3 and local destinations only",
+                    )),
+                }
+            })
+        })
+    }
+    fn is_gone(&self, object: &StoredObject) -> Result<bool, Error> {
+        let object = object.clone();
+        self.request(move |config| {
+            runtime()?.block_on(async {
+                match config
+                    .build()?
+                    .get_opts(
+                        &config.key(&object.key)?,
+                        object_store::GetOptions {
+                            head: true,
+                            version: object.version.clone(),
+                            ..Default::default()
+                        },
+                    )
+                    .await
+                {
+                    Err(object_store::Error::NotFound { .. }) => Ok(true),
+                    Ok(_) => Ok(false),
+                    Err(error) => Err(remote(error)),
+                }
+            })
+        })
+    }
+    fn set_legal_hold(&self, object: &StoredObject, on: bool) -> Result<bool, Error> {
+        let DestinationConfig::S3(s3) = &self.config else {
+            return Ok(false);
+        };
+        if s3.lock.is_none() {
+            return Ok(false);
+        }
+        let object = object.clone();
+        self.request(move |config| {
+            runtime()?.block_on(async {
+                let DestinationConfig::S3(s3) = &config else {
+                    return Ok(false);
+                };
+                let status = if on { "ON" } else { "OFF" };
+                let body = format!(
+                    "<LegalHold xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\"><Status>{status}</Status></LegalHold>"
+                );
+                let mut query = vec![("legal-hold", "")];
+                if let Some(version) = &object.version {
+                    query.push(("versionId", version));
+                }
+                let reply = s3
+                    .signed(
+                        object_store::signer::Method::PUT,
+                        &config.key(&object.key)?,
+                        &query,
+                        Default::default(),
+                        Some(body.into_bytes()),
+                    )
+                    .await?;
+                match reply.status {
+                    200 => Ok(true),
+                    status => Err(super::s3::status_error(status)),
+                }
+            })
+        })
+    }
     fn test_access(&self) -> Result<AccessCheck, Error> {
+        if let DestinationConfig::S3(s3) = &self.config
+            && s3.lock.is_some()
+            && !self.request(|config| {
+                runtime()?.block_on(async {
+                    match &config {
+                        DestinationConfig::S3(s3) => s3.object_lock_enabled().await,
+                        _ => Ok(false),
+                    }
+                })
+            })?
+        {
+            return Err(Error::DestinationConfiguration(
+                "destination is set to use Object Lock, but the bucket does not have Object Lock enabled",
+            ));
+        }
         let checked = LocalDestination::new(self.staging.clone())?.test_access()?;
         let key = format!(".coldctl-probe-{}", uuid::Uuid::new_v4());
         let mut source = tempfile::NamedTempFile::new_in(&self.staging).map_err(network)?;
@@ -225,6 +381,44 @@ impl ArchiveDestination for ObjectDestination {
         Ok(checked)
     }
 }
+/// Access probes and disposal records are not archive data, so a locked
+/// destination writes them without retention: probes must stay deletable.
+fn unlocked_key(key: &str) -> bool {
+    key.starts_with(".coldctl-probe-") || key.starts_with("disposals/")
+}
+
+/// Create-only PUT carrying Object Lock retention (and legal hold), with every
+/// lock header bound into the request signature.
+async fn locked_put(
+    config: &super::s3::S3Config,
+    location: &object_store::path::Path,
+    payload: Vec<u8>,
+    lock: &WriteLock,
+) -> Result<Option<String>, Error> {
+    use object_store::signer::{HeaderMap, HeaderValue, Method};
+    let mode = config.lock.ok_or(Error::DestinationConfiguration(
+        "destination does not use Object Lock",
+    ))?;
+    let mut headers = HeaderMap::new();
+    let value = |v: &str| HeaderValue::from_str(v).map_err(|_| bad());
+    headers.insert("if-none-match", value("*")?);
+    headers.insert("x-amz-object-lock-mode", value(mode.header())?);
+    headers.insert(
+        "x-amz-object-lock-retain-until-date",
+        value(&lock.retain_until)?,
+    );
+    if lock.legal_hold {
+        headers.insert("x-amz-object-lock-legal-hold", value("ON")?);
+    }
+    let reply = config
+        .signed(Method::PUT, location, &[], headers, Some(payload))
+        .await?;
+    if reply.status != 200 {
+        return Err(super::s3::status_error(reply.status));
+    }
+    Ok(super::reliable_version(reply.version))
+}
+
 impl ObjectDestination {
     /// Download into a bounded temporary file, hashing as it streams. When the
     /// receipt records a version, fetch exactly that version and insist the

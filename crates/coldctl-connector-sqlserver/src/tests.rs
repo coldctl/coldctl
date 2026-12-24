@@ -279,6 +279,7 @@ async fn sqlserver_archive_resume_restore_and_least_privilege() {
             batch_size: 2,
             equals_column: None,
             equals_value: None,
+            keep_archive_days: None,
         },
     )
     .unwrap();
@@ -496,6 +497,7 @@ async fn sqlserver_scans_signed_key_extremes_and_rejects_unqualified_tables() {
             batch_size,
             equals_column: None,
             equals_value: None,
+            keep_archive_days: None,
         },
     };
     let name = format!("keys_{n}");
@@ -650,6 +652,7 @@ async fn sqlserver_verified_deletion_guards_rollback_and_resume() {
             batch_size: 2,
             equals_column: None,
             equals_value: None,
+            keep_archive_days: None,
         },
     )
     .unwrap();
@@ -717,6 +720,7 @@ async fn sqlserver_verified_deletion_guards_rollback_and_resume() {
             batch_size: 2,
             equals_column: None,
             equals_value: None,
+            keep_archive_days: None,
         },
     )
     .unwrap();

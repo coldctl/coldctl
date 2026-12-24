@@ -6,6 +6,16 @@ use std::io::{Seek, Write};
 
 /// Optional gateway enrollment. Secrets remain in the process environment, never in a manifest.
 pub(super) fn sign(file: &mut tempfile::NamedTempFile, exported_at: &str) -> Result<(), Error> {
+    sign_as(file, exported_at, MANIFEST)
+}
+const MANIFEST: &str = "coldctl-manifest-v1";
+/// Disposal records use their own signature domain, so one can never pass for a manifest.
+pub(crate) const DISPOSAL: &str = "coldctl-disposal-v1";
+pub(crate) fn sign_as(
+    file: &mut tempfile::NamedTempFile,
+    exported_at: &str,
+    domain: &'static str,
+) -> Result<(), Error> {
     let binding = std::env::var("COLDCTL_ARCHIVE_BINDING").ok();
     let key = std::env::var("COLDCTL_ARCHIVE_SIGNING_SEED").ok();
     if binding.is_none() && key.is_none() {
@@ -18,13 +28,14 @@ pub(super) fn sign(file: &mut tempfile::NamedTempFile, exported_at: &str) -> Res
     let seed = STANDARD
         .decode(key.ok_or_else(invalid)?)
         .map_err(|_| invalid())?;
-    sign_with_key(file, exported_at, &binding, &seed)
+    sign_with_key(file, exported_at, &binding, &seed, domain)
 }
 fn sign_with_key(
     file: &mut tempfile::NamedTempFile,
     exported_at: &str,
     binding: &str,
     seed: &[u8],
+    domain: &str,
 ) -> Result<(), Error> {
     let invalid = || Error::Archive("invalid manifest signing input");
     let pair = ring::signature::Ed25519KeyPair::from_seed_unchecked(seed).map_err(|_| invalid())?;
@@ -38,8 +49,7 @@ fn sign_with_key(
     sort_json(&mut value);
     let canonical = serde_json::to_vec(&value).map_err(|_| invalid())?;
     let hash = format!("{:x}", Sha256::digest(&canonical));
-    let message =
-        serde_json::to_vec(&("coldctl-manifest-v1", &binding, hash)).map_err(|_| invalid())?;
+    let message = serde_json::to_vec(&(domain, &binding, hash)).map_err(|_| invalid())?;
     value["gateway_signature"] = serde_json::json!({"version":1,"binding":binding,"public_key":STANDARD.encode(pair.public_key().as_ref()),"signature":STANDARD.encode(pair.sign(&message).as_ref())});
     let encoded = serde_json::to_vec(&value).map_err(|_| invalid())?;
     if encoded.len() > 8 * 1024 * 1024 {
@@ -81,10 +91,11 @@ fn signing_matches_independent_ed25519_protocol_vector() {
         "2026-10-26T00:00:00Z",
         "test-namespace",
         &[7; 32],
+        MANIFEST,
     )
     .unwrap();
     file.as_file_mut().rewind().unwrap();
     let actual: serde_json::Value = serde_json::from_reader(file.as_file_mut()).unwrap();
     assert_eq!(actual, expected);
-    assert!(sign_with_key(&mut file, "now", "test-namespace", &[7; 31]).is_err());
+    assert!(sign_with_key(&mut file, "now", "test-namespace", &[7; 31], MANIFEST).is_err());
 }

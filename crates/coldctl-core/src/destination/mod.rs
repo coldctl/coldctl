@@ -6,7 +6,8 @@ pub(crate) mod memory;
 mod object;
 pub mod s3;
 mod storage;
-pub use storage::{DestinationConfig, for_job, open};
+pub(crate) use local::fingerprint;
+pub use storage::{DestinationConfig, for_archive_write, for_job, open};
 
 use crate::error::Error;
 use serde::Serialize;
@@ -53,6 +54,18 @@ pub trait ArchiveDestination {
     /// the recorded size, without downloading it. `Ok(false)` means the receipt has
     /// no version identity, so the caller must fall back to full verification.
     fn confirm_version(&self, object: &StoredObject) -> Result<bool, Error>;
+    /// Retention disposal only: permanently remove exactly this recorded object,
+    /// by its recorded version when it has one (not just its key, which on a
+    /// versioned bucket would only hide it). Already gone counts as removed, so
+    /// an interrupted disposal can repeat it. Object Lock refusals are errors.
+    fn dispose(&self, object: &StoredObject) -> Result<(), Error>;
+    /// Whether the recorded object (its recorded version) can no longer be read.
+    fn is_gone(&self, object: &StoredObject) -> Result<bool, Error>;
+    /// Set or clear a storage legal hold on the recorded object version.
+    /// `Ok(false)` when this destination does not manage Object Lock.
+    fn set_legal_hold(&self, _object: &StoredObject, _on: bool) -> Result<bool, Error> {
+        Ok(false)
+    }
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]

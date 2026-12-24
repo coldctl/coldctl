@@ -84,6 +84,7 @@ async fn restore_round_trip_values_atomic_retry_and_safe_rejections() {
             batch_size: 2,
             equals_column: None,
             equals_value: None,
+            keep_archive_days: None,
         },
     )
     .unwrap();

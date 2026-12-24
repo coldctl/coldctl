@@ -71,6 +71,7 @@ async fn live_values_defer_changes_and_recover_lost_acknowledgement() {
             batch_size: 6,
             equals_column: None,
             equals_value: None,
+            keep_archive_days: None,
         },
     )
     .unwrap();
@@ -306,6 +307,7 @@ async fn deletion_privileges(live: bool) {
             batch_size: 2,
             equals_column: None,
             equals_value: None,
+            keep_archive_days: None,
         },
     )
     .unwrap();
@@ -400,6 +402,7 @@ async fn verified_deletion_is_atomic_resumable_and_scheduler_opt_in() {
         batch_size: 2,
         equals_column: None,
         equals_value: None,
+        keep_archive_days: None,
     };
     jobs::policy_create(&paths, "events", "source", "disk", policy.clone()).unwrap();
     let job = executor::run(&paths, "events", archive_options())
@@ -650,6 +653,7 @@ async fn bulk_deletion_checks_every_row_and_preserves_survivors() {
             batch_size: 500,
             equals_column: None,
             equals_value: None,
+            keep_archive_days: None,
         },
     )
     .unwrap();
@@ -768,6 +772,7 @@ async fn concurrent_deletion(live: bool) {
             batch_size: 500,
             equals_column: None,
             equals_value: None,
+            keep_archive_days: None,
         },
     )
     .unwrap();

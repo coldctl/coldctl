@@ -242,6 +242,7 @@ mod tests {
                 secret_key_env: "PRIVATE_SECRET_ENV".into(),
                 session_token_env: None,
                 allow_http: false,
+                lock: None,
             },
         )
         .unwrap();
@@ -289,6 +290,7 @@ mod tests {
                 batch_size: 20,
                 equals_column: Some("status".into()),
                 equals_value: Some("PRIVATE_LITERAL".into()),
+                keep_archive_days: None,
             },
         )
         .unwrap();

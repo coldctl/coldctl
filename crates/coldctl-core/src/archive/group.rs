@@ -247,6 +247,7 @@ mod tests {
                 batch_size: 10,
                 equals_column: None,
                 equals_value: None,
+                keep_archive_days: None,
             },
         }
     }

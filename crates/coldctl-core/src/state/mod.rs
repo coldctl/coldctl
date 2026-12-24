@@ -5,6 +5,11 @@ pub mod deletion;
 pub mod destinations;
 mod installation;
 mod migrations;
+
+/// Applied schema version, for features that need a recent schema.
+pub(crate) fn schema_version(conn: &rusqlite::Connection) -> Result<i64, crate::error::Error> {
+    migrations::version(conn)
+}
 pub mod scheduler;
 pub mod sources;
 

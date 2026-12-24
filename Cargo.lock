@@ -726,6 +726,7 @@ dependencies = [
  "futures-util",
  "http",
  "http-body-util",
+ "md-5",
  "native-tls",
  "object_store",
  "olpc-cjson",

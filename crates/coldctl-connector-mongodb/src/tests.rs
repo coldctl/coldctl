@@ -47,6 +47,7 @@ async fn mongodb_verified_deletion_rollback_replay_and_resume() {
             batch_size: 2,
             equals_column: None,
             equals_value: None,
+            keep_archive_days: None,
         },
     )
     .unwrap();
@@ -330,6 +331,7 @@ async fn mongodb_live_archive_resume_restore_and_rejections() {
             batch_size: 2,
             equals_column: None,
             equals_value: None,
+            keep_archive_days: None,
         },
     )
     .unwrap();

@@ -172,8 +172,9 @@ Limits worth knowing:
 - Deletion is opt-in and off by default.
 - There is no prebuilt macOS or ARM binary. Use the Docker quickstart to evaluate
   on those machines.
-- A built-in SQL/BI endpoint for archives and
-  retention or legal-hold rules are not supported. Archive Gateway serves SQL
+- A built-in SQL/BI endpoint for archives is not supported. Archive retention,
+  legal holds and S3 Object Lock work on S3 and local destinations
+  ([RETENTION.md](RETENTION.md)), not yet on Azure or GCS. Archive Gateway serves SQL
   Server and Oracle archives only from releases with manifest format 5 and 6
   support. Archive Gateway serves SQL Server archives only from
   a release with manifest format 5 support.
@@ -185,6 +186,7 @@ Limits worth knowing:
 - [Verified source deletion](DELETION.md): locking, foreign keys, table groups
 - [Destinations](SINKS.md): S3, Azure Blob, GCS and local storage
 - [Scheduler](SCHEDULER.md): recurring archive and deletion
+- [Retention and legal hold](RETENTION.md): retention periods, holds, disposal, S3 Object Lock
 - [Shadow validation](SHADOW_VALIDATION.md): read-only source/archive comparisons
 - [Docker deployment](DOCKER.md)
 - [Online documentation](https://www.coldctl.com/docs)

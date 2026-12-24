@@ -255,7 +255,7 @@ pub(crate) async fn resume_scheduled(
         progress.stage(Stage::Validating)?;
         reader.validate_resume(&job.plan).await?;
         reader.prepare_parents(paths, &job.plan).await?;
-        crate::destination::for_job(&job)?.test_access()?;
+        crate::destination::for_archive_write(paths, &job)?.test_access()?;
         execute_observed(
             paths,
             id,
@@ -291,7 +291,7 @@ pub(crate) async fn resume_scheduled(
 }
 
 #[cfg(test)]
-async fn execute(
+pub(crate) async fn execute(
     paths: &StatePaths,
     id: &str,
     reader: &mut impl ArchiveSource,
@@ -448,7 +448,7 @@ async fn export(
     let initial_rows = job.rows_processed;
     let mut next_batch = Instant::now();
     let staging = LocalDestination::new(job.plan.destination_path.clone())?;
-    let destination = crate::destination::for_job(&job)?;
+    let destination = crate::destination::for_archive_write(paths, &job)?;
     loop {
         if journal::cancelled(paths, id)? {
             return Ok(());
@@ -674,7 +674,7 @@ fn stop(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::{
         archive::batch::{ArchiveColumn, DataBatch},
@@ -682,7 +682,7 @@ mod tests {
         state,
     };
 
-    fn fixture() -> (tempfile::TempDir, StatePaths, store::Job) {
+    pub(crate) fn fixture() -> (tempfile::TempDir, StatePaths, store::Job) {
         let temp = tempfile::tempdir().unwrap();
         let paths = StatePaths::resolve(Some(&temp.path().join("state"))).unwrap();
         state::initialize(&paths, "test").unwrap();
@@ -710,6 +710,7 @@ mod tests {
                     batch_size: 2,
                     equals_column: None,
                     equals_value: None,
+                    keep_archive_days: None,
                 },
             },
             destination_config: None,
@@ -777,7 +778,7 @@ mod tests {
             store::JobStatus::Completed
         );
     }
-    struct Reader {
+    pub(crate) struct Reader {
         calls: Vec<(Option<i64>, i64)>,
         cancel: Option<(StatePaths, String)>,
     }
@@ -807,7 +808,7 @@ mod tests {
             }))
         }
     }
-    fn reader() -> Reader {
+    pub(crate) fn reader() -> Reader {
         Reader {
             calls: vec![],
             cancel: None,
@@ -864,6 +865,7 @@ mod tests {
                     secret_key_env: "AWS_SECRET_ACCESS_KEY".into(),
                     session_token_env: None,
                     allow_http: true,
+                    lock: None,
                 })
             });
             let job = store::job_create(
@@ -1077,7 +1079,7 @@ mod tests {
         let (_temp, paths, job) = fixture();
         execute(&paths, &job.id, &mut reader()).await.unwrap();
         let conn = rusqlite::Connection::open(paths.database()).unwrap();
-        conn.execute_batch("DROP TRIGGER IF EXISTS monitor_jobs_insert; DROP TRIGGER IF EXISTS monitor_jobs_update; DROP TRIGGER IF EXISTS monitor_archive_queue_insert; DROP TRIGGER IF EXISTS monitor_archive_queue_update; DROP TRIGGER IF EXISTS monitor_recurring_archives_insert; DROP TRIGGER IF EXISTS monitor_recurring_archives_update; DROP TABLE IF EXISTS operational_events; ALTER TABLE jobs DROP COLUMN imported_root; DROP TABLE recurring_group_members; DROP TABLE recurring_group_reservations; DROP TABLE recurring_groups; DROP TABLE recurring_archives; DROP TABLE archive_queue; DROP TABLE archive_deletion_batches; DROP TABLE archive_deletions; DELETE FROM schema_migrations WHERE version>=8;").unwrap();
+        conn.execute_batch("DROP TABLE IF EXISTS retention_events; DROP TABLE IF EXISTS archive_disposals; DROP TABLE IF EXISTS retention_holds; DROP TRIGGER IF EXISTS monitor_jobs_insert; DROP TRIGGER IF EXISTS monitor_jobs_update; DROP TRIGGER IF EXISTS monitor_archive_queue_insert; DROP TRIGGER IF EXISTS monitor_archive_queue_update; DROP TRIGGER IF EXISTS monitor_recurring_archives_insert; DROP TRIGGER IF EXISTS monitor_recurring_archives_update; DROP TABLE IF EXISTS operational_events; ALTER TABLE jobs DROP COLUMN imported_root; DROP TABLE recurring_group_members; DROP TABLE recurring_group_reservations; DROP TABLE recurring_groups; DROP TABLE recurring_archives; DROP TABLE archive_queue; DROP TABLE archive_deletion_batches; DROP TABLE archive_deletions; DELETE FROM schema_migrations WHERE version>=8;").unwrap();
         assert!(store::job_show(&paths, &job.id).is_err());
         state::initialize(&paths, "test").unwrap();
         let upgraded = store::job_show(&paths, &job.id).unwrap();
@@ -1176,7 +1178,7 @@ mod tests {
         let (_temp, paths, job) = fixture();
         execute(&paths, &job.id, &mut reader()).await.unwrap();
         let conn = rusqlite::Connection::open(paths.database()).unwrap();
-        conn.execute_batch("DROP TRIGGER IF EXISTS monitor_jobs_insert; DROP TRIGGER IF EXISTS monitor_jobs_update; DROP TRIGGER IF EXISTS monitor_archive_queue_insert; DROP TRIGGER IF EXISTS monitor_archive_queue_update; DROP TRIGGER IF EXISTS monitor_recurring_archives_insert; DROP TRIGGER IF EXISTS monitor_recurring_archives_update; DROP TABLE IF EXISTS operational_events; ALTER TABLE jobs DROP COLUMN imported_root; ALTER TABLE jobs DROP COLUMN progress_json; ALTER TABLE jobs DROP COLUMN failure_json; DROP TABLE recurring_group_members; DROP TABLE recurring_group_reservations; DROP TABLE recurring_groups; DROP TABLE recurring_archives; DROP TABLE archive_queue; DROP TABLE archive_deletion_batches; DROP TABLE archive_deletions; DELETE FROM schema_migrations WHERE version>=7;").unwrap();
+        conn.execute_batch("DROP TABLE IF EXISTS retention_events; DROP TABLE IF EXISTS archive_disposals; DROP TABLE IF EXISTS retention_holds; DROP TRIGGER IF EXISTS monitor_jobs_insert; DROP TRIGGER IF EXISTS monitor_jobs_update; DROP TRIGGER IF EXISTS monitor_archive_queue_insert; DROP TRIGGER IF EXISTS monitor_archive_queue_update; DROP TRIGGER IF EXISTS monitor_recurring_archives_insert; DROP TRIGGER IF EXISTS monitor_recurring_archives_update; DROP TABLE IF EXISTS operational_events; ALTER TABLE jobs DROP COLUMN imported_root; ALTER TABLE jobs DROP COLUMN progress_json; ALTER TABLE jobs DROP COLUMN failure_json; DROP TABLE recurring_group_members; DROP TABLE recurring_group_reservations; DROP TABLE recurring_groups; DROP TABLE recurring_archives; DROP TABLE archive_queue; DROP TABLE archive_deletion_batches; DROP TABLE archive_deletions; DELETE FROM schema_migrations WHERE version>=7;").unwrap();
         assert!(store::job_show(&paths, &job.id).is_err());
         state::initialize(&paths, "test").unwrap();
         let upgraded = store::job_show(&paths, &job.id).unwrap();
@@ -1357,7 +1359,7 @@ mod tests {
         .unwrap();
         assert!(start.elapsed() >= Duration::from_millis(120));
         let conn = rusqlite::Connection::open(paths.database()).unwrap();
-        conn.execute_batch("DROP TRIGGER IF EXISTS monitor_jobs_insert; DROP TRIGGER IF EXISTS monitor_jobs_update; DROP TRIGGER IF EXISTS monitor_archive_queue_insert; DROP TRIGGER IF EXISTS monitor_archive_queue_update; DROP TRIGGER IF EXISTS monitor_recurring_archives_insert; DROP TRIGGER IF EXISTS monitor_recurring_archives_update; DROP TABLE IF EXISTS operational_events; ALTER TABLE jobs DROP COLUMN imported_root; ALTER TABLE jobs DROP COLUMN progress_json; ALTER TABLE jobs DROP COLUMN failure_json; ALTER TABLE jobs DROP COLUMN execution_json; DROP TABLE recurring_group_members; DROP TABLE recurring_group_reservations; DROP TABLE recurring_groups; DROP TABLE recurring_archives; DROP TABLE archive_queue; DROP TABLE archive_deletion_batches; DROP TABLE archive_deletions; DELETE FROM schema_migrations WHERE version>=6;").unwrap();
+        conn.execute_batch("DROP TABLE IF EXISTS retention_events; DROP TABLE IF EXISTS archive_disposals; DROP TABLE IF EXISTS retention_holds; DROP TRIGGER IF EXISTS monitor_jobs_insert; DROP TRIGGER IF EXISTS monitor_jobs_update; DROP TRIGGER IF EXISTS monitor_archive_queue_insert; DROP TRIGGER IF EXISTS monitor_archive_queue_update; DROP TRIGGER IF EXISTS monitor_recurring_archives_insert; DROP TRIGGER IF EXISTS monitor_recurring_archives_update; DROP TABLE IF EXISTS operational_events; ALTER TABLE jobs DROP COLUMN imported_root; ALTER TABLE jobs DROP COLUMN progress_json; ALTER TABLE jobs DROP COLUMN failure_json; ALTER TABLE jobs DROP COLUMN execution_json; DROP TABLE recurring_group_members; DROP TABLE recurring_group_reservations; DROP TABLE recurring_groups; DROP TABLE recurring_archives; DROP TABLE archive_queue; DROP TABLE archive_deletion_batches; DROP TABLE archive_deletions; DELETE FROM schema_migrations WHERE version>=6;").unwrap();
         state::initialize(&paths, "upgrade").unwrap();
         verifier::verify(&paths, &job.id).unwrap();
         assert_eq!(store::job_show(&paths, &job.id).unwrap().rows_processed, 3);
@@ -1406,7 +1408,7 @@ mod tests {
         let old = include_str!("../../migrations/0004_archive.sql");
         let start = old.find("CREATE TABLE jobs").unwrap();
         conn.execute_batch(&old[start..]).unwrap();
-        conn.execute_batch("DROP TRIGGER IF EXISTS monitor_jobs_insert; DROP TRIGGER IF EXISTS monitor_jobs_update; DROP TRIGGER IF EXISTS monitor_archive_queue_insert; DROP TRIGGER IF EXISTS monitor_archive_queue_update; DROP TRIGGER IF EXISTS monitor_recurring_archives_insert; DROP TRIGGER IF EXISTS monitor_recurring_archives_update; DROP TABLE IF EXISTS operational_events; INSERT INTO jobs SELECT id,policy_name,plan_json,status,started_at,completed_at,rows_processed,bytes_written,objects_created,last_key,error FROM saved_jobs; DROP TABLE saved_jobs; DROP TABLE recurring_group_members; DROP TABLE recurring_group_reservations; DROP TABLE recurring_groups; DROP TABLE recurring_archives; DROP TABLE archive_queue; DROP TABLE archive_deletion_batches; DROP TABLE archive_deletions; DELETE FROM schema_migrations WHERE version>=5;").unwrap();
+        conn.execute_batch("DROP TABLE IF EXISTS retention_events; DROP TABLE IF EXISTS archive_disposals; DROP TABLE IF EXISTS retention_holds; DROP TRIGGER IF EXISTS monitor_jobs_insert; DROP TRIGGER IF EXISTS monitor_jobs_update; DROP TRIGGER IF EXISTS monitor_archive_queue_insert; DROP TRIGGER IF EXISTS monitor_archive_queue_update; DROP TRIGGER IF EXISTS monitor_recurring_archives_insert; DROP TRIGGER IF EXISTS monitor_recurring_archives_update; DROP TABLE IF EXISTS operational_events; INSERT INTO jobs SELECT id,policy_name,plan_json,status,started_at,completed_at,rows_processed,bytes_written,objects_created,last_key,error FROM saved_jobs; DROP TABLE saved_jobs; DROP TABLE recurring_group_members; DROP TABLE recurring_group_reservations; DROP TABLE recurring_groups; DROP TABLE recurring_archives; DROP TABLE archive_queue; DROP TABLE archive_deletion_batches; DROP TABLE archive_deletions; DELETE FROM schema_migrations WHERE version>=5;").unwrap();
         state::initialize(&paths, "upgraded").unwrap();
         assert_eq!(state::status(&paths).unwrap(), installation);
         let preserved = store::job_show(&paths, &job.id).unwrap();

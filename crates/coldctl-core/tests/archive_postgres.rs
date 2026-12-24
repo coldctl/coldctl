@@ -45,6 +45,7 @@ async fn archive_exports_multiple_batches_preserves_rows_and_records_failures() 
         batch_size: 2,
         equals_column: Some("status".into()),
         equals_value: Some("completed".into()),
+        keep_archive_days: None,
     };
     store::policy_create(&paths, "orders", "source", "disk", policy.clone()).unwrap();
     let plan = planner::plan(&paths, "orders").await.unwrap();

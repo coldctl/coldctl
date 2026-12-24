@@ -21,3 +21,4 @@ pub mod monitoring;
 pub mod monitoring_agent;
 
 pub mod protection;
+pub mod retention;

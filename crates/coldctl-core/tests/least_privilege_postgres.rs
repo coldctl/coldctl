@@ -109,6 +109,7 @@ async fn dedicated_roles_export_restore_and_cannot_write_source() {
             batch_size: 1,
             equals_column: None,
             equals_value: None,
+            keep_archive_days: None,
         },
     )
     .unwrap();

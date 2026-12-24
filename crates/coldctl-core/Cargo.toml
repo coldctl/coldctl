@@ -29,6 +29,7 @@ arrow-array = "57.3.3"
 arrow-schema = "57.3.3"
 parquet = { version = "57.3.3", default-features = false, features = ["arrow", "snap"] }
 sha2 = "0.10"
+md-5 = "0.11"
 fs2 = "0.4"
 
 tough = "0.24"

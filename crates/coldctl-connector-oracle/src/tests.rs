@@ -289,6 +289,7 @@ async fn archive_resume_restore() {
             batch_size: 2,
             equals_column: None,
             equals_value: None,
+            keep_archive_days: None,
         },
     )
     .unwrap();
@@ -581,6 +582,7 @@ async fn verified_deletion() {
             batch_size: 2,
             equals_column: None,
             equals_value: None,
+            keep_archive_days: None,
         },
     )
     .unwrap();

@@ -129,6 +129,22 @@ impl ArchiveDestination for LocalDestination {
     fn confirm_version(&self, _: &super::StoredObject) -> Result<bool, Error> {
         Ok(false)
     }
+    fn dispose(&self, object: &super::StoredObject) -> Result<(), Error> {
+        let path = self.object_path(&object.key)?;
+        match std::fs::remove_file(&path) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(access_error("dispose object", &path, e)),
+        }
+        // Drop the job directory once its last object is gone; keep anything else.
+        if let Some(parent) = path.parent().filter(|p| *p != self.root) {
+            let _ = std::fs::remove_dir(parent);
+        }
+        Ok(())
+    }
+    fn is_gone(&self, object: &super::StoredObject) -> Result<bool, Error> {
+        Ok(!self.exists(&object.key)?)
+    }
     /// A test writes only its unique create-new probe; existing files are never overwritten.
     fn test_access(&self) -> Result<AccessCheck, Error> {
         crate::fs_security::create_dir(&self.root).map_err(|error| match error {

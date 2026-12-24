@@ -425,6 +425,7 @@ mod tests {
                     secret_key_env: "UNUSED_SECRET".into(),
                     session_token_env: None,
                     allow_http: false,
+                    lock: None,
                 }
                 .into(),
             )
@@ -443,6 +444,7 @@ mod tests {
                 batch_size: 2,
                 equals_column: None,
                 equals_value: None,
+                keep_archive_days: None,
             },
         )
         .unwrap();

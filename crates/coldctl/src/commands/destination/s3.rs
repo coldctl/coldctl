@@ -1,6 +1,10 @@
 use crate::output::Output;
 use clap::Args as ClapArgs;
-use coldctl_core::{destination::s3::S3Config, paths::StatePaths, state::destinations};
+use coldctl_core::{
+    destination::s3::{LockMode, S3Config},
+    paths::StatePaths,
+    state::destinations,
+};
 use std::path::PathBuf;
 
 #[derive(ClapArgs)]
@@ -30,6 +34,15 @@ pub struct Args {
     /// Use automatically refreshed cloud identity credentials (standard endpoints only).
     #[arg(long)]
     role_auth: bool,
+    /// Write archive objects under S3 Object Lock until each job's retain-until
+    /// date. The bucket must have Object Lock enabled; policies need --keep-archive-days.
+    #[arg(long, value_enum)]
+    object_lock: Option<LockArg>,
+}
+#[derive(Clone, Copy, clap::ValueEnum)]
+pub enum LockArg {
+    Compliance,
+    Governance,
 }
 pub fn run(
     args: Args,
@@ -53,6 +66,10 @@ pub fn run(
             secret_key_env: args.secret_key_env,
             session_token_env: args.session_token_env,
             allow_http: args.allow_http,
+            lock: args.object_lock.map(|mode| match mode {
+                LockArg::Compliance => LockMode::Compliance,
+                LockArg::Governance => LockMode::Governance,
+            }),
         },
     )?;
     match output {

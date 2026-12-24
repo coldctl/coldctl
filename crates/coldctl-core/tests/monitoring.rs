@@ -86,16 +86,16 @@ fn journal_retention_exposes_a_gap_instead_of_claiming_complete_history() {
 
 #[test]
 fn unsupported_schemas_do_not_advance_monitor_history() {
-    for schema in [16, 23] {
+    for schema in [16, 24] {
         let temp = tempfile::tempdir().unwrap();
         let paths = StatePaths::resolve(Some(temp.path())).unwrap();
         state::initialize(&paths, "test").unwrap();
         let c = rusqlite::Connection::open(paths.database()).unwrap();
         c.execute("DELETE FROM schema_migrations WHERE version > ?1", [schema])
             .unwrap();
-        if schema == 23 {
+        if schema == 24 {
             c.execute(
-                "UPDATE schema_migrations SET version=23 WHERE version=22",
+                "UPDATE schema_migrations SET version=24 WHERE version=23",
                 [],
             )
             .unwrap();

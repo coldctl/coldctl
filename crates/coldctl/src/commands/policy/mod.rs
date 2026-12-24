@@ -48,6 +48,10 @@ pub struct Create {
     equals_column: Option<String>,
     #[arg(long, requires = "equals_column")]
     equals_value: Option<String>,
+    /// Keep each archive this many days after its cutoff, then allow
+    /// `coldctl retention dispose`. Without it, archives are kept forever.
+    #[arg(long)]
+    keep_archive_days: Option<i32>,
 }
 pub async fn run(args: Args, paths: &StatePaths) -> Result<(), Box<dyn std::error::Error>> {
     match args.command {
@@ -65,6 +69,7 @@ pub async fn run(args: Args, paths: &StatePaths) -> Result<(), Box<dyn std::erro
                     batch_size: a.batch_size,
                     equals_column: a.equals_column,
                     equals_value: a.equals_value,
+                    keep_archive_days: a.keep_archive_days,
                 },
             )?;
             if matches!(args.output, Output::Json) {
@@ -115,6 +120,10 @@ pub async fn run(args: Args, paths: &StatePaths) -> Result<(), Box<dyn std::erro
                     (&p.config.equals_column, &p.config.equals_value)
                 {
                     println!("Equality     {} = {}", text(column), text(value));
+                }
+                match p.config.keep_archive_days {
+                    Some(days) => println!("Keep archive {days} days after cutoff"),
+                    None => println!("Keep archive forever"),
                 }
             }
         }
